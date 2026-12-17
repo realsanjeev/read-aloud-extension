@@ -3,6 +3,7 @@
 // (no chrome.storage), so persistence goes through the background via messages.
 // Firefox: runs in a hidden iframe inside the background page (no offscreen API).
 // Both receive commands from the background as runtime messages flagged _forwarded.
+import * as piper from './piper.js';
 
 let playerState = {
     sentences: [],
@@ -20,7 +21,8 @@ let playerState = {
         volume: 1.0,
         highlightMode: 'sentence', // 'sentence' | 'word'
     },
-    utterance: null
+    utterance: null,
+    voiceStatus: '', // natural voice download progress / errors, shown by the popup and PDF viewer
 };
 
 let errorRetryCount = 0;
@@ -33,6 +35,27 @@ const isFirefox = (window.parent !== window);
 const FIREFOX_POST_CANCEL_DELAY = 50;     // delay after cancel() before speak()
 const FIREFOX_INTER_UTTERANCE_DELAY = 80;  // gap between consecutive sentences
 const FIREFOX_ERROR_RETRY_DELAY = 350;     // retry delay after TTS error
+
+function setVoiceStatus(text, extra = {}) {
+    playerState.voiceStatus = text;
+    sendUpdate(null, extra);
+}
+
+const voiceLabel = (id) => piper.naturalVoice(id)?.label || id;
+
+piper.setProgressHandler((id, pct) => {
+    const label = voiceLabel(id);
+    setVoiceStatus(pct < 0 ? `Downloading ${label} voice…` : pct < 100 ? `Downloading ${label} voice: ${pct}%` : `Preparing ${label} voice…`);
+});
+
+// Runs here, not in the popup, so closing the popup doesn't stop it
+function downloadVoice(id) {
+    setVoiceStatus(`Downloading ${voiceLabel(id)} voice…`);
+    piper.download(id).then(
+        () => setVoiceStatus('', { voiceReady: id }),
+        (e) => setVoiceStatus(`Couldn't download the ${voiceLabel(id)} voice: ${e.message}. Check your connection and try again.`),
+    );
+}
 
 // getVoices() is empty until the engine has loaded; wait once for voiceschanged
 // (capped, since some engines never fire it) so the selected voice is applied.
@@ -65,6 +88,7 @@ function cancelSpeech() {
         playerState.utterance.onboundary = null;
     }
     window.speechSynthesis.cancel();
+    piper.stop();
 }
 
 // Settings arrive with INIT and UPDATE_SETTINGS messages from the background
@@ -118,6 +142,10 @@ function handleMessage(msg, sender, sendResponse) {
             break;
         case 'UPDATE_SETTINGS':
             updateSettings(msg.settings);
+            sendResponse({ status: 'ok' });
+            break;
+        case 'DOWNLOAD_VOICE':
+            downloadVoice(msg.voice);
             sendResponse({ status: 'ok' });
             break;
         case 'TEST':
@@ -328,9 +356,11 @@ function speakCurrentSentence() {
         return;
     }
 
+    const text = playerState.sentences[playerState.currentIndex];
+    if (piper.isNaturalVoice(playerState.settings.voiceName)) return speakNatural(text);
+
     if (!voicesLoaded) return voicesReady.then(speakCurrentSentence);
 
-    const text = playerState.sentences[playerState.currentIndex];
     const utter = new SpeechSynthesisUtterance(text);
     playerState.utterance = utter;
 
@@ -357,29 +387,10 @@ function speakCurrentSentence() {
 
     utter.onstart = () => {
         errorRetryCount = 0;
-        sendUpdate();
+        setVoiceStatus(''); // clears a natural voice's error, after switching voices
     };
 
-    utter.onend = () => {
-        if (playerState.isPlaying && !playerState.isPaused) {
-            playerState.currentIndex++;
-            if (playerState.currentIndex < playerState.sentences.length) {
-                savePosition();
-                // Firefox needs a brief gap between utterances to avoid
-                // clipped beginnings, audio pops, and skipped sentences
-                if (isFirefox) {
-                    speakLater(FIREFOX_INTER_UTTERANCE_DELAY);
-                } else {
-                    speakCurrentSentence();
-                }
-            } else {
-                // Finished: save index 0 so the popup doesn't resume past the end
-                playerState.currentIndex = 0;
-                playerState.finished = true;
-                stop();
-            }
-        }
-    };
+    utter.onend = onSentenceEnd;
 
     utter.onerror = (e) => {
         if (e.error !== 'interrupted' && e.error !== 'canceled') {
@@ -404,6 +415,50 @@ function speakCurrentSentence() {
         window.speechSynthesis.speak(utter);
     }
 }
+
+function onSentenceEnd() {
+    if (playerState.isPlaying && !playerState.isPaused) {
+        playerState.currentIndex++;
+        if (playerState.currentIndex < playerState.sentences.length) {
+            savePosition();
+            // Firefox needs a brief gap between utterances to avoid
+            // clipped beginnings, audio pops, and skipped sentences
+            if (isFirefox) {
+                speakLater(FIREFOX_INTER_UTTERANCE_DELAY);
+            } else {
+                speakCurrentSentence();
+            }
+        } else {
+            // Finished: save index 0 so the popup doesn't resume past the end
+            playerState.currentIndex = 0;
+            playerState.finished = true;
+            stop();
+        }
+    }
+}
+
+// Natural voices have no word boundary events, so only sentences are highlighted.
+// The next sentence is synthesized while this one plays, so there's no gap between them.
+function speakNatural(text) {
+    const settings = playerState.settings;
+    piper.speak(text, settings, {
+        onstart: () => {
+            errorRetryCount = 0;
+            playerState.voiceStatus = '';
+            sendUpdate();
+            const nextText = playerState.sentences[playerState.currentIndex + 1];
+            if (nextText) piper.prefetch(nextText, settings);
+        },
+        onend: onSentenceEnd,
+        // Usually the voice download failed: retrying every sentence would only skip through the page
+        onerror: (e) => {
+            console.error('Natural voice error:', e);
+            playerState.isPlaying = false;
+            setVoiceStatus(`Natural voice failed: ${e.message}. Check your connection and press Play.`);
+        },
+    });
+}
+
 function sendUpdate(sendResponse = null, extra = {}) {
     const state = {
         isPlaying: playerState.isPlaying,
@@ -414,6 +469,7 @@ function sendUpdate(sendResponse = null, extra = {}) {
         lineBreaks: playerState.lineBreaks,
         tabId: playerState.tabId,
         tabUrl: playerState.tabUrl,
+        voiceStatus: playerState.voiceStatus,
         settings: {
             rate: playerState.settings.rate,
             pitch: playerState.settings.pitch,
@@ -445,25 +501,38 @@ function savePosition() {
     }).catch((e) => console.warn("Offscreen: savePosition failed:", e.message));
 }
 
+const TEST_TEXT = "This is a test of your selected voice.";
+
 function testVoice(msg = {}) {
-    if (!voicesLoaded) return voicesReady.then(() => testVoice(msg));
+    const voiceName = msg.voiceName || playerState.settings.voiceName;
+    if (!piper.isNaturalVoice(voiceName) && !voicesLoaded) return voicesReady.then(() => testVoice(msg));
 
     const wasPlaying = playerState.isPlaying && !playerState.isPaused;
     cancelSpeech();
+    const after = () => {
+        if (wasPlaying) speakCurrentSentence();
+        else sendUpdate();
+    };
 
-    const utter = new SpeechSynthesisUtterance("This is a test of your selected voice.");
+    if (piper.isNaturalVoice(voiceName)) {
+        piper.speak(TEST_TEXT, { voiceName, rate: msg.rate ?? playerState.settings.rate, volume: msg.volume ?? playerState.settings.volume }, {
+            onstart: () => setVoiceStatus(''),
+            onend: after,
+            onerror: (e) => setVoiceStatus(`Natural voice failed: ${e.message}`),
+        });
+        return;
+    }
+
+    const utter = new SpeechSynthesisUtterance(TEST_TEXT);
     playerState.utterance = utter;
     utter.rate = msg.rate ?? playerState.settings.rate;
     utter.pitch = msg.pitch ?? playerState.settings.pitch;
     utter.volume = msg.volume ?? playerState.settings.volume;
 
-    const voice = findVoice(msg.voiceName || playerState.settings.voiceName);
+    const voice = findVoice(voiceName);
     if (voice) utter.voice = voice;
 
     // Any pause/skip/stop during the test calls cancelSpeech(), which detaches these handlers.
-    utter.onend = utter.onerror = () => {
-        if (wasPlaying) speakCurrentSentence();
-        else sendUpdate();
-    };
+    utter.onend = utter.onerror = after;
     isFirefox ? (speakTimer = setTimeout(() => speechSynthesis.speak(utter), FIREFOX_POST_CANCEL_DELAY)) : speechSynthesis.speak(utter);
 }

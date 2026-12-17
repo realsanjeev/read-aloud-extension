@@ -30,6 +30,14 @@ A premium Text-to-Speech (TTS) Chrome Extension that automatically detects and r
 3.  **Chrome**: Go to `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select the `dist/chrome` directory.
 4.  **Firefox**: Go to `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on**, and select the `manifest.json` inside the `dist/firefox` directory.
 
+## Natural Voices (any browser)
+
+Some browsers have no voices of their own (for example Brave and Chromium on Linux), and others only have robotic ones. Open **Settings → ✨ Natural voices**, pick a voice and click **Download**. If the browser has no voices at all, the popup offers a one-click download instead.
+
+- Voices are [Piper](https://github.com/rhasspy/piper) models for about 60 languages, 60–80 MB each, downloaded once from Hugging Face.
+- After that, speech is generated offline on your device, faster than real time. Your text never leaves it.
+- Speed works; pitch and word-by-word highlighting don't (sentences are highlighted).
+
 ## Better Voices on Linux (Firefox)
 
 The extension speaks with the voices your browser provides. Chrome includes Google's online voices, which sound natural. Firefox on Linux only has the voices installed for **speech-dispatcher**, which by default is eSpeak NG, so it sounds robotic. Installing a better speech engine fixes it.

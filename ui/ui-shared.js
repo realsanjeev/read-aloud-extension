@@ -1,5 +1,6 @@
 // ui-shared.js - Shared UI logic for popup and pdf-viewer
 import { debounce } from './utils.js';
+import * as piper from './piper.js';
 
 const MAX_VOICE_RETRIES = 20;
 
@@ -78,77 +79,187 @@ export async function loadSharedSettings(uiState, elements) {
   if (elements.chkMiniPlayer) elements.chkMiniPlayer.checked = uiState.settings.miniPlayer;
 }
 
+const langNames = new Intl.DisplayNames([navigator.language || 'en'], { type: 'language' });
+
+/** 'en-GB' (or 'en_GB') -> 'British English'; the code itself if Intl doesn't know it. */
+function langName(code) {
+  try {
+    return langNames.of(code.replace('_', '-')) || code;
+  } catch (e) {
+    return code;
+  }
+}
+
+/** 'en-GB' -> 'English': the voice list groups by language, not region. */
+function langLabel(lang) {
+  if (!lang) return 'Unknown';
+  const name = langName(lang.split(/[-_]/)[0]);
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+function optgroup(label, options) {
+  const group = document.createElement('optgroup');
+  group.label = label;
+  options.forEach(o => group.appendChild(o));
+  return group;
+}
+
+/** Options grouped by language label, groups sorted. */
+function groupedOptions(items, lang, makeOption) {
+  const byLang = {};
+  items.forEach(item => (byLang[langLabel(lang(item))] ??= []).push(makeOption(item)));
+  return Object.keys(byLang).sort().map(label => optgroup(label, byLang[label]));
+}
+
+/**
+ * The "Natural voices" block under the voice list: pick a voice, download it.
+ * Downloads run in the player, so they continue when the popup closes.
+ */
+function createNaturalVoicesPanel(anchor, onDownload) {
+  const panel = document.createElement('div');
+  panel.className = 'setting-item natural-voices';
+  panel.innerHTML = `
+    <label for="naturalVoiceSelect">✨ Natural voices</label>
+    <p class="setting-hint">Human-sounding voices that run on your device. Each downloads once, then works offline.</p>
+    <div class="natural-row">
+      <select id="naturalVoiceSelect" class="form-select"></select>
+      <button type="button" class="text-btn natural-download">Download</button>
+    </div>
+    <div class="natural-status hidden" role="status"></div>`;
+  anchor.after(panel);
+
+  const select = panel.querySelector('select');
+  const button = panel.querySelector('button');
+  const row = panel.querySelector('.natural-row');
+  const status = panel.querySelector('.natural-status');
+  const sizeLabel = () => {
+    const v = piper.naturalVoice(select.value);
+    button.textContent = v ? `Download (${v.mb} MB)` : 'Download';
+  };
+  select.onchange = sizeLabel;
+  button.onclick = () => onDownload(select.value);
+
+  return {
+    render(downloaded) {
+      const offered = piper.NATURAL_VOICES.filter(v => !downloaded.has(v.id));
+      const keep = select.value;
+      select.replaceChildren(...groupedOptions(offered, v => v.lang, v => new Option(`${v.label} (${langName(v.lang)})`, v.id)));
+      const recommended = piper.recommendedVoice();
+      select.value = offered.some(v => v.id === keep) ? keep : (downloaded.has(recommended.id) ? offered[0]?.id : recommended.id) ?? '';
+      row.classList.toggle('hidden', offered.length === 0);
+      sizeLabel();
+    },
+    setStatus(text, busy) {
+      status.textContent = text;
+      status.classList.toggle('hidden', !text);
+      button.disabled = busy;
+    },
+  };
+}
+
 export function setupVoiceSelection(uiState, elements, onVoicesChanged = null) {
   let retries = 0;
+  let downloaded = new Set(); // natural voices on this device, read from the cache below
+  let status = '';            // download progress / errors from the player
+  const busy = () => /^(Downloading|Preparing)/.test(status);
+  const banner = document.getElementById('voiceStatus'); // popup and PDF viewer only
+
+  const download = (id) => {
+    status = 'Downloading…'; // until the player's first progress message
+    sendCommand('DOWNLOAD_VOICE', { voice: id });
+    updateVoices();
+  };
+  const panel = elements.voiceSelect && createNaturalVoicesPanel(elements.voiceSelect.closest('.setting-item') || elements.voiceSelect, download);
+
+  // With no voices at all, the banner offers one download in a click; otherwise it shows the player's status
+  const updateBanner = (needsVoice) => {
+    if (!banner) return;
+    banner.replaceChildren();
+    if (status) {
+      banner.textContent = status;
+    } else if (needsVoice) {
+      const v = piper.recommendedVoice();
+      const text = document.createElement('span');
+      text.textContent = 'Your browser has no voices of its own. Download a natural voice to start reading.';
+      const btn = document.createElement('button');
+      btn.className = 'text-btn';
+      btn.textContent = `Download (${v.mb} MB)`;
+      btn.title = `${v.label} (${langName(v.lang)}). Downloads once, then works offline.`;
+      btn.onclick = () => download(v.id);
+      banner.append(text, btn);
+    }
+    banner.classList.toggle('hidden', !status && !needsVoice);
+  };
+
   const updateVoices = () => {
     const voices = window.speechSynthesis.getVoices();
-    if (voices.length === 0) {
-      if (retries < MAX_VOICE_RETRIES) {
-        retries++;
-        setTimeout(updateVoices, 200);
-      } else {
-        if (elements.voiceError) elements.voiceError.classList.remove('hidden');
-        if (elements.voiceSelect) elements.voiceSelect.innerHTML = '<option value="">No voices available</option>';
+    // Some engines load voices late without firing voiceschanged
+    const stillLoading = voices.length === 0 && retries < MAX_VOICE_RETRIES;
+    if (stillLoading) {
+      retries++;
+      setTimeout(updateVoices, 200);
+      // Rebuilding the list on every retry would close it under the user's pointer
+      if (retries > 1) {
+        if (onVoicesChanged) onVoicesChanged(voices);
+        return voices;
       }
-      if (onVoicesChanged) onVoicesChanged(voices);
-      return voices;
     }
-    if (elements.voiceError) elements.voiceError.classList.add('hidden');
+    const mine = piper.NATURAL_VOICES.filter(v => downloaded.has(v.id));
+    const noVoices = !stillLoading && voices.length === 0 && mine.length === 0;
+    if (elements.voiceError) elements.voiceError.classList.toggle('hidden', !noVoices);
+    updateBanner(noVoices && !busy());
+    panel?.render(downloaded);
+    panel?.setStatus(status, busy());
+
     if (elements.voiceSelect) {
-      elements.voiceSelect.innerHTML = '';
-
-      const voicesByLang = {};
-      const userLang = navigator.language || 'en';
-      const langDN = window.Intl && window.Intl.DisplayNames ? new Intl.DisplayNames([userLang], { type: 'language' }) : null;
-
-      voices.forEach(v => {
-        let label = v.lang || 'Unknown';
-        if (langDN && v.lang) {
-          try {
-            // Replace underscores with dashes for Intl compatibility (e.g. zh_CN -> zh-CN)
-            const normalizedLang = v.lang.replace('_', '-');
-            if (window.Intl && window.Intl.Locale) {
-              const loc = new Intl.Locale(normalizedLang);
-              const base = langDN.of(loc.language);
-              label = base.charAt(0).toUpperCase() + base.slice(1);
-            } else {
-              const baseLangCode = normalizedLang.split('-')[0];
-              const base = langDN.of(baseLangCode) || langDN.of(normalizedLang);
-              label = base.charAt(0).toUpperCase() + base.slice(1);
-            }
-          } catch (e) {
-            // Fallback to lang code if Intl fails
-          }
-        }
-        if (!voicesByLang[label]) {
-          voicesByLang[label] = [];
-        }
-        voicesByLang[label].push(v);
+      const groups = groupedOptions(voices, v => v.lang, v => {
+        const opt = new Option(`${v.localService ? '🖥' : '☁'} ${v.name}`, v.name);
+        opt.title = v.localService ? 'Local voice (works offline)' : 'Online voice (requires internet)';
+        return opt;
       });
+      if (mine.length) {
+        groups.unshift(optgroup('✨ Natural voices', mine.map(v => new Option(`✨ ${v.label} (${langName(v.lang)})`, v.name))));
+      }
+      elements.voiceSelect.replaceChildren(...groups);
+      if (!voices.length && !mine.length) elements.voiceSelect.add(new Option('No voices yet: download one below', ''));
 
-      const sortedLangs = Object.keys(voicesByLang).sort();
-      sortedLangs.forEach(label => {
-        const optgroup = document.createElement('optgroup');
-        optgroup.label = label;
-        voicesByLang[label].forEach(v => {
-          const opt = document.createElement('option');
-          opt.value = v.name;
-          opt.textContent = `${v.localService ? '🖥' : '☁'} ${v.name}`;
-          opt.title = v.localService ? 'Local voice (works offline)' : 'Online voice (requires internet)';
-          optgroup.appendChild(opt);
-        });
-        elements.voiceSelect.appendChild(optgroup);
-      });
-
-      if (uiState.settings.voiceName && voices.some(v => v.name === uiState.settings.voiceName)) {
-        elements.voiceSelect.value = uiState.settings.voiceName;
-      } else {
+      const saved = uiState.settings.voiceName;
+      if (saved && [...elements.voiceSelect.options].some(o => o.value === saved)) {
+        elements.voiceSelect.value = saved;
+      } else if (!stillLoading) {
         uiState.settings.voiceName = elements.voiceSelect.value;
+        // Natural voices are the only ones: save it, or the player would have no voice to speak with
+        if (!voices.length && piper.isNaturalVoice(uiState.settings.voiceName)) {
+          chrome.storage.sync.set({ voiceName: uiState.settings.voiceName });
+        }
       }
     }
     if (onVoicesChanged) onVoicesChanged(voices);
     return voices;
   };
+
+  chrome.runtime.onMessage.addListener((msg) => {
+    const state = msg.type === 'UPDATE_UI' && msg.state;
+    if (!state) return;
+    const changed = state.voiceStatus !== undefined && state.voiceStatus !== status;
+    if (changed) status = state.voiceStatus;
+    if (state.voiceReady) {
+      // Just downloaded: switch to it
+      downloaded.add(state.voiceReady);
+      uiState.settings.voiceName = piper.naturalVoice(state.voiceReady).name;
+      chrome.storage.sync.set({ voiceName: uiState.settings.voiceName });
+      updateVoices();
+    } else if (changed) {
+      // Only the status: rebuilding the lists on every progress tick would close them under the pointer
+      updateBanner(false);
+      panel?.setStatus(status, busy());
+    }
+  });
+
+  piper.downloadedVoiceIds().then(ids => {
+    downloaded = ids;
+    updateVoices();
+  });
 
   if (speechSynthesis.onvoiceschanged !== undefined) {
     speechSynthesis.onvoiceschanged = updateVoices;
