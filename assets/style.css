@@ -984,6 +984,20 @@ input.switch:checked::before {
   cursor: pointer;
 }
 
+.meta-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Icon-only chip, same height as the speed chip */
+.icon-chip {
+  display: flex;
+  align-items: center;
+  padding: 3px 7px;
+  color: var(--text-secondary);
+}
+
 .speed-chip:hover {
   border-color: var(--primary-color);
   color: var(--primary-color);

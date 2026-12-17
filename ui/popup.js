@@ -1,6 +1,7 @@
 // popup.js - UI Controller for Speak Aloud Extension
 import { getSavedPosition, sitePattern } from './utils.js';
 import * as shared from './ui-shared.js';
+import { naturalVoice, isNaturalVoice } from './piper.js';
 
 // --- DOM Elements ---
 const elements = {
@@ -10,6 +11,7 @@ const elements = {
   btnPrevPara: document.getElementById('btnPrevPara'),
   btnNextPara: document.getElementById('btnNextPara'),
   btnSettings: document.getElementById('btnSettings'),
+  btnReload: document.getElementById('btnReload'),
   btnStartOver: document.getElementById('btnStartOver'),
   keepReadingItem: document.getElementById('keepReadingItem'),
   chkKeepReading: document.getElementById('chkKeepReading'),
@@ -50,12 +52,19 @@ let voices = [];
 let contentReady = false;
 
 // --- Voice Auto-Selection ---
-async function autoSelectVoice(text) {
+function voiceLang(name) {
+  const lang = isNaturalVoice(name) ? naturalVoice(name.slice(name.indexOf(':') + 1))?.lang : voices.find(v => v.name === name)?.lang;
+  return lang?.toLowerCase();
+}
+
+/** keepMatching: leave the selected voice alone if it already speaks the text's language. */
+async function autoSelectVoice(text, keepMatching = false) {
   if (voices.length === 0) return;
   try {
     const result = await chrome.i18n.detectLanguage(text.slice(0, 5000));
     const langCode = result?.languages?.[0]?.language;
     if (!langCode) return;
+    if (keepMatching && voiceLang(uiState.settings.voiceName)?.startsWith(langCode.toLowerCase())) return;
     const matchingVoice = voices.find(v => v.lang.toLowerCase().startsWith(langCode.toLowerCase()));
     if (matchingVoice) {
       uiState.settings.voiceName = matchingVoice.name;
@@ -194,12 +203,22 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (isLoadedHere) {
     handleUpdateUI(state);
     contentReady = true;
+    elements.btnReload.classList.remove('hidden');
     updatePlayButtonState();
     if (uiState.settings.miniPlayer) updateMiniPlayer(true);
   } else {
     // Clicking the icon on a new page means "read this page", even if another tab is playing
-    loadPage(currentTab, hadSavedVoice);
+    loadPage(currentTab, { hadSavedVoice });
   }
+
+  // The page changed under the loaded text, e.g. it was translated after reading started:
+  // stop, read it again, and carry on from the same sentence.
+  elements.btnReload.onclick = async () => {
+    const index = contentReady ? uiState.currentIndex : 0;
+    await shared.sendCommand('STOP');
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    loadPage(tab, { index, reload: true });
+  };
 });
 
 // Per-site permission lets the background keep reading after this tab navigates.
@@ -216,7 +235,11 @@ async function setupKeepReading(tab) {
   };
 }
 
-async function loadPage(tab, hadSavedVoice) {
+/** index: where to start; the page's saved position when omitted. */
+async function loadPage(tab, { hadSavedVoice, index, reload = false }) {
+  contentReady = false;
+  elements.btnReload.classList.add('hidden');
+  uiState.sentences = []; // the text area is cleared below: redraw whatever text comes back
   elements.textContent.innerHTML = '<div class="loading-state"><div class="spinner"></div><p>Extracting content…</p></div>';
   const res = await chrome.runtime.sendMessage({ type: 'EXTRACT_TAB', tab: { id: tab.id, url: tab.url } })
     .catch(e => ({ error: e.message }));
@@ -242,11 +265,14 @@ async function loadPage(tab, hadSavedVoice) {
   }
 
   contentReady = true;
+  elements.btnReload.classList.remove('hidden');
   updatePlayButtonState();
-  if (!hadSavedVoice) await autoSelectVoice(text);
-  const index = (await getSavedPosition(tab.url))?.index || 0;
+  // A reloaded page may be in another language now (translated): switch voice only if needed
+  if (reload || !hadSavedVoice) await autoSelectVoice(text, reload);
+  const resumed = index === undefined;
+  if (resumed) index = (await getSavedPosition(tab.url))?.index || 0;
   await shared.sendCommand('INIT', { text, index, tabId: tab.id, tabUrl: tab.url, autoPlay: true });
-  if (index > 0) showResumedNotice();
+  if (resumed && index > 0) showResumedNotice();
   if (uiState.settings.miniPlayer) updateMiniPlayer(true);
 }
 
