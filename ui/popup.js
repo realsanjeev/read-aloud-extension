@@ -46,7 +46,6 @@ const elements = {
 
 // --- Global State ---
 const uiState = shared.createBaseState();
-uiState.settings.miniPlayer = true; // Popup specific default
 
 let voices = [];
 let contentReady = false;
@@ -100,19 +99,11 @@ function handleUpdateUI(state) {
 
 // --- Export Functions ---
 
+// Paragraphs (lineBreaks: the sentence index starting each one) separated by blank lines
 function buildText() {
-  if (uiState.sentences.length === 0) return '';
-  if (!uiState.lineBreaks || uiState.lineBreaks.length === 0) {
-    return uiState.sentences.join(' ');
-  }
-  const parts = [];
-  let paraStart = 0;
-  const breaks = [...uiState.lineBreaks, uiState.sentences.length];
-  for (const breakIdx of breaks) {
-    parts.push(uiState.sentences.slice(paraStart, breakIdx).join(' '));
-    paraStart = breakIdx;
-  }
-  return parts.join('\n\n');
+  const { sentences, lineBreaks = [] } = uiState;
+  const bounds = [0, ...lineBreaks, sentences.length];
+  return bounds.slice(1).map((end, i) => sentences.slice(bounds[i], end).join(' ')).join('\n\n');
 }
 
 async function copyText() {

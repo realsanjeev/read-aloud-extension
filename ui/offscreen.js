@@ -100,7 +100,6 @@ function handleMessage(msg, sender, sendResponse) {
     switch (msg.type) {
 
         case 'INIT':
-            console.log("Offscreen: INIT received, text length:", msg.text ? msg.text.length : 0);
             initPlayer(msg.text, msg.index || 0, msg.settings, msg.autoPlay || false, msg.tabId, msg.tabUrl || null);
             sendResponse({ status: 'ok' });
             break;
@@ -458,7 +457,7 @@ function speakNatural(text) {
     });
 }
 
-function sendUpdate(sendResponse = null, extra = {}) {
+function sendUpdate(sendResponse = null, { fullPayload, ...extra } = {}) {
     const state = {
         isPlaying: playerState.isPlaying,
         isPaused: playerState.isPaused,
@@ -478,7 +477,7 @@ function sendUpdate(sendResponse = null, extra = {}) {
 
     // The text only goes out when it changed or was asked for: every other update is a
     // sentence tick, broadcast to the popup and relayed to the page's mini-player.
-    if (sendResponse || extra.fullPayload) {
+    if (sendResponse || fullPayload) {
         state.sentences = playerState.sentences;
         state.lineBreaks = playerState.lineBreaks;
     }

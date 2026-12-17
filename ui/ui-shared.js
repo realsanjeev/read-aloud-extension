@@ -4,6 +4,18 @@ import * as piper from './piper.js';
 
 const MAX_VOICE_RETRIES = 20;
 
+// Every setting the UI pages keep in chrome.storage.sync, with its default
+const DEFAULTS = {
+  voiceName: null,
+  rate: 1,
+  pitch: 1,
+  volume: 1,
+  highlightMode: 'sentence',
+  autoScroll: true,
+  theme: 'auto',
+  miniPlayer: true,
+};
+
 export function createBaseState() {
   return {
     sentences: [],
@@ -11,15 +23,7 @@ export function createBaseState() {
     currentIndex: 0,
     isPlaying: false,
     isPaused: false,
-    settings: {
-      voiceName: null,
-      rate: 1.0,
-      pitch: 1.0,
-      volume: 1.0,
-      highlightMode: 'sentence',
-      autoScroll: true,
-      theme: 'auto'
-    }
+    settings: { ...DEFAULTS },
   };
 }
 
@@ -71,21 +75,8 @@ export function syncControls(uiState, elements) {
 }
 
 export async function loadSharedSettings(uiState, elements) {
-  const data = await chrome.storage.sync.get([
-    'voiceName', 'rate', 'pitch', 'volume', 'highlightMode', 'autoScroll', 'theme', 'miniPlayer'
-  ]);
-  
-  Object.assign(uiState.settings, {
-    voiceName: data.voiceName || null,
-    rate: parseFloat(data.rate) || 1.0,
-    pitch: parseFloat(data.pitch) || 1.0,
-    volume: parseFloat(data.volume) || 1.0,
-    highlightMode: data.highlightMode || 'sentence',
-    autoScroll: data.autoScroll !== undefined ? data.autoScroll : true,
-    theme: data.theme || 'auto'
-  });
-
-  if (data.miniPlayer !== undefined) uiState.settings.miniPlayer = data.miniPlayer;
+  // get() with an object fills in the defaults for keys never saved
+  Object.assign(uiState.settings, await chrome.storage.sync.get(DEFAULTS));
   syncControls(uiState, elements);
 }
 
@@ -457,9 +448,8 @@ export function wireSettingsListeners(uiState, elements, extraHandlers = {}) {
     if (!range) continue;
     range.oninput = () => {
       set(key, parseFloat(range.value));
-      debouncedSave(); // applies mid-drag once the slider rests
+      debouncedSave(); // applies mid-drag once the slider rests, and after release
     };
-    range.onchange = () => saveSettings(uiState);
   }
 
   const onPick = (group, key, parse, after) => {
@@ -528,21 +518,10 @@ export function wireSettingsListeners(uiState, elements, extraHandlers = {}) {
   if (elements.btnReset) {
     elements.btnReset.onclick = async () => {
       if (!confirm('Reset all settings to defaults? This cannot be undone.')) return;
-      const defaultSettings = {
-        voiceName: elements.voiceSelect ? elements.voiceSelect.value : null,
-        rate: 1.0,
-        pitch: 1.0,
-        volume: 1.0,
-        highlightMode: 'sentence',
-        autoScroll: true,
-        theme: 'auto'
-      };
-      // Preserve miniPlayer if the element exists (popup-specific)
-      if (elements.chkMiniPlayer) defaultSettings.miniPlayer = true;
-
-      uiState.settings = defaultSettings;
+      // The voice stays: the default (none) would leave a browser without voices unable to speak
+      uiState.settings = { ...DEFAULTS, voiceName: uiState.settings.voiceName };
       await saveSettings(uiState);
-      await loadSharedSettings(uiState, elements);
+      syncControls(uiState, elements);
       applyTheme(uiState.settings.theme);
     };
   }

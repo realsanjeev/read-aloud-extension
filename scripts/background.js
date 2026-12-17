@@ -1,6 +1,7 @@
 // background.js - Orchestrator: page extraction, settings, and routing commands to the TTS player.
 // Chrome: the player is an offscreen document. Firefox: an iframe in this background page.
 // Both are reached with chrome.runtime.sendMessage, flagged _forwarded.
+import { sitePattern, getSavedPosition } from '../ui/utils.js';
 
 const PLAYER_URL = chrome.runtime.getURL('ui/offscreen.html');
 const isFirefox = !chrome.offscreen;
@@ -178,13 +179,10 @@ chrome.tabs.onUpdated.addListener((tabId, { status }, tab) => {
 async function continueReading(tab) {
     if (tab.id !== continueTabId) return;
     continueTabId = null;
-    // Only with the per-site permission from the popup (tab.url is hidden without access).
-    // Pattern without the port, as in ui/utils.js sitePattern(): Firefox never matches ported ones.
+    // Only with the per-site permission from the popup (tab.url is hidden without access)
     if (!/^https?:/.test(tab.url || '')) return stopIfReading(tab.id);
-    const { protocol, hostname } = new URL(tab.url);
-    if (!(await chrome.permissions.contains({ origins: [`${protocol}//${hostname}/*`] }))) return stopIfReading(tab.id);
-    const key = 'pos_' + tab.url;
-    const index = (await chrome.storage.local.get(key))[key]?.index || 0;
+    if (!(await chrome.permissions.contains({ origins: [sitePattern(tab.url)] }))) return stopIfReading(tab.id);
+    const index = (await getSavedPosition(tab.url))?.index || 0;
     await readTab(tab, index).catch(() => stopIfReading(tab.id));
 }
 

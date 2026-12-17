@@ -421,9 +421,6 @@ function ensureMiniPlayer() {
     });
     // --- End Dragging Logic ---
 
-    // Request current state
-    safeSendMessage({ type: 'GET_STATE' }).then((r) => r?.state && updateMiniPlayer(r.state));
-
     // Event listeners inside Shadow Root
     const changeSpeed = (direction) => {
         const newRate = cycleSpeed(currentSettings.rate, direction);

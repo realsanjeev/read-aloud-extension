@@ -422,11 +422,6 @@ body {
   font-size: 1.05rem;
 }
 
-.pdf-content .page-break {
-  margin: 2rem 0;
-  border-bottom: 1px solid var(--border-color);
-}
-
 .pdf-player-controls {
   background: var(--glass-bg);
   backdrop-filter: blur(16px);

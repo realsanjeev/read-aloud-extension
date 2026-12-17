@@ -199,10 +199,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       e.preventDefault();
       elements.dropZone.classList.remove('dragover');
       const file = e.dataTransfer.files[0];
-      if (file && file.type === 'application/pdf') {
+      if (file?.type === 'application/pdf') {
         await handleLocalFile(file);
       } else {
-        alert("Please drop a valid PDF file.");
+        elements.dropZone.querySelector('.drop-zone-text').textContent = 'That isn\'t a PDF. Drop a PDF file, or click to browse.';
       }
     });
   }

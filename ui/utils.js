@@ -1,4 +1,4 @@
-// utils.js — Shared utilities for popup, pdf-viewer, and offscreen
+// utils.js — Shared utilities for the background, popup and PDF viewer
 
 export function debounce(fn, delay) {
     let timer = null;

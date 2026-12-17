@@ -19,7 +19,6 @@ const elements = {
 };
 
 const uiState = shared.createBaseState();
-uiState.settings.miniPlayer = true;
 
 document.addEventListener('DOMContentLoaded', async () => {
   await shared.loadSharedSettings(uiState, elements);
