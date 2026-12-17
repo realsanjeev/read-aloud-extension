@@ -1,5 +1,6 @@
 // ui-shared.js - Shared UI logic for popup and pdf-viewer
 import { debounce } from './utils.js';
+import * as piper from './piper.js';
 
 const MAX_VOICE_RETRIES = 20;
 
@@ -31,18 +32,42 @@ export function isElementInViewport(el, parent) {
   );
 }
 
-export function applyTheme(theme, iconTheme) {
-  const root = document.documentElement;
-  if (theme === 'dark') {
-    root.setAttribute('data-theme', 'dark');
-    if (iconTheme) iconTheme.innerHTML = `<circle cx="12" cy="12" r="5"></circle><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"></path>`;
-  } else if (theme === 'light') {
-    root.setAttribute('data-theme', 'light');
-    if (iconTheme) iconTheme.innerHTML = `<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>`;
-  } else {
-    root.setAttribute('data-theme', 'auto');
-    if (iconTheme) iconTheme.innerHTML = `<circle cx="12" cy="12" r="5"></circle><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"></path>`;
+export function applyTheme(theme) {
+  const t = ['light', 'dark'].includes(theme) ? theme : 'auto';
+  document.documentElement.dataset.theme = t;
+  localStorage.setItem('theme', t); // read by theme-init.js before the next first paint
+}
+
+const RATE_PRESETS = [0.75, 1, 1.25, 1.5, 2];
+
+const formatValue = {
+  rate: (v) => `${parseFloat(v.toFixed(2))}×`,
+  pitch: (v) => v.toFixed(1),
+  volume: (v) => `${Math.round(v * 100)}%`,
+};
+
+/** Mark the button whose data-value matches as the pressed one. */
+function markSegment(group, value) {
+  group?.querySelectorAll('button[data-value]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.value === String(value))));
+}
+
+/** Show uiState.settings in every settings control the page has. */
+export function syncControls(uiState, elements) {
+  const s = uiState.settings;
+  for (const key of ['rate', 'pitch', 'volume']) {
+    const range = elements[`${key}Range`];
+    if (range) {
+      range.value = s[key];
+      range.style.setProperty('--fill', `${(s[key] - range.min) / (range.max - range.min) * 100}%`);
+    }
+    if (elements[`${key}Value`]) elements[`${key}Value`].textContent = formatValue[key](s[key]);
   }
+  markSegment(elements.ratePresets, s.rate);
+  if (elements.btnSpeed) elements.btnSpeed.textContent = formatValue.rate(s.rate);
+  markSegment(elements.themeSeg, s.theme);
+  markSegment(elements.highlightSeg, s.highlightMode);
+  if (elements.chkAutoScroll) elements.chkAutoScroll.checked = s.autoScroll;
+  if (elements.chkMiniPlayer) elements.chkMiniPlayer.checked = !!s.miniPlayer;
 }
 
 export async function loadSharedSettings(uiState, elements) {
@@ -61,94 +86,201 @@ export async function loadSharedSettings(uiState, elements) {
   });
 
   if (data.miniPlayer !== undefined) uiState.settings.miniPlayer = data.miniPlayer;
+  syncControls(uiState, elements);
+}
 
-  if (elements.rateRange) elements.rateRange.value = uiState.settings.rate;
-  if (elements.rateValue) elements.rateValue.textContent = uiState.settings.rate + "x";
-  if (elements.ratePresets) {
-    elements.ratePresets.querySelectorAll('.preset-btn').forEach(btn => {
-      btn.classList.toggle('active', parseFloat(btn.dataset.rate) === uiState.settings.rate);
-    });
+const langNames = new Intl.DisplayNames([navigator.language || 'en'], { type: 'language' });
+
+/** 'en-GB' (or 'en_GB') -> 'British English'; the code itself if Intl doesn't know it. */
+function langName(code) {
+  try {
+    return langNames.of(code.replace('_', '-')) || code;
+  } catch (e) {
+    return code;
   }
-  if (elements.pitchRange) elements.pitchRange.value = uiState.settings.pitch;
-  if (elements.pitchValue) elements.pitchValue.textContent = uiState.settings.pitch;
-  if (elements.volumeRange) elements.volumeRange.value = uiState.settings.volume;
-  if (elements.volumeValue) elements.volumeValue.textContent = uiState.settings.volume;
-  if (elements.highlightModeSelect) elements.highlightModeSelect.value = uiState.settings.highlightMode;
-  if (elements.chkAutoScroll) elements.chkAutoScroll.checked = uiState.settings.autoScroll;
-  if (elements.chkMiniPlayer) elements.chkMiniPlayer.checked = uiState.settings.miniPlayer;
+}
+
+/** 'en-GB' -> 'English': the voice list groups by language, not region. */
+function langLabel(lang) {
+  if (!lang) return 'Unknown';
+  const name = langName(lang.split(/[-_]/)[0]);
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+function optgroup(label, options) {
+  const group = document.createElement('optgroup');
+  group.label = label;
+  options.forEach(o => group.appendChild(o));
+  return group;
+}
+
+/** Options grouped by language label, groups sorted. */
+function groupedOptions(items, lang, makeOption) {
+  const byLang = {};
+  items.forEach(item => (byLang[langLabel(lang(item))] ??= []).push(makeOption(item)));
+  return Object.keys(byLang).sort().map(label => optgroup(label, byLang[label]));
+}
+
+/**
+ * The "Natural voices" block under the voice list: pick a voice, download it.
+ * Downloads run in the player, so they continue when the popup closes.
+ */
+function createNaturalVoicesPanel(anchor, onDownload) {
+  const panel = document.createElement('div');
+  panel.className = 'natural-voices';
+  panel.innerHTML = `
+    <details>
+      <summary>Get natural voices</summary>
+      <p class="setting-hint">Human-sounding voices that run on your device. Each downloads once, then works offline.</p>
+      <div class="natural-row">
+        <select id="naturalVoiceSelect" class="form-select" aria-label="Natural voice"></select>
+        <button type="button" class="btn natural-download">Download</button>
+      </div>
+    </details>
+    <div class="natural-status hidden" role="status"></div>`;
+  anchor.after(panel);
+
+  const details = panel.querySelector('details');
+
+  const select = panel.querySelector('select');
+  const button = panel.querySelector('button');
+  const status = panel.querySelector('.natural-status');
+  const sizeLabel = () => {
+    const v = piper.naturalVoice(select.value);
+    button.textContent = v ? `Download (${v.mb} MB)` : 'Download';
+  };
+  select.onchange = sizeLabel;
+  button.onclick = () => onDownload(select.value);
+
+  return {
+    render(downloaded) {
+      const offered = piper.NATURAL_VOICES.filter(v => !downloaded.has(v.id));
+      const keep = select.value;
+      select.replaceChildren(...groupedOptions(offered, v => v.lang, v => new Option(`${v.label} (${langName(v.lang)})`, v.id)));
+      const recommended = piper.recommendedVoice();
+      select.value = offered.some(v => v.id === keep) ? keep : (downloaded.has(recommended.id) ? offered[0]?.id : recommended.id) ?? '';
+      details.classList.toggle('hidden', offered.length === 0);
+      sizeLabel();
+    },
+    expand() {
+      details.open = true;
+    },
+    setStatus(text, busy) {
+      status.textContent = text;
+      status.classList.toggle('hidden', !text);
+      button.disabled = busy;
+    },
+  };
 }
 
 export function setupVoiceSelection(uiState, elements, onVoicesChanged = null) {
   let retries = 0;
-  const updateVoices = () => {
-    const voices = window.speechSynthesis.getVoices();
-    if (voices.length === 0) {
-      if (retries < MAX_VOICE_RETRIES) {
-        retries++;
-        setTimeout(updateVoices, 200);
-      } else {
-        if (elements.voiceError) elements.voiceError.classList.remove('hidden');
-        if (elements.voiceSelect) elements.voiceSelect.innerHTML = '<option value="">No voices available</option>';
-      }
-      if (onVoicesChanged) onVoicesChanged(voices);
-      return voices;
+  let downloaded = new Set(); // natural voices on this device, read from the cache below
+  let status = '';            // download progress / errors from the player
+  const busy = () => /^(Downloading|Preparing)/.test(status);
+  const banner = document.getElementById('voiceStatus'); // popup and PDF viewer only
+
+  const download = (id) => {
+    status = 'Downloading…'; // until the player's first progress message
+    sendCommand('DOWNLOAD_VOICE', { voice: id });
+    updateVoices();
+  };
+  const panel = elements.voiceSelect && createNaturalVoicesPanel(elements.voiceError || elements.voiceSelect, download);
+
+  // With no voices at all, the banner offers one download in a click; otherwise it shows the player's status
+  const updateBanner = (needsVoice) => {
+    if (!banner) return;
+    banner.replaceChildren();
+    if (status) {
+      banner.textContent = status;
+    } else if (needsVoice) {
+      const v = piper.recommendedVoice();
+      const text = document.createElement('span');
+      text.textContent = 'Your browser has no voices of its own. Download a natural voice to start reading.';
+      const btn = document.createElement('button');
+      btn.className = 'text-btn';
+      btn.textContent = `Download (${v.mb} MB)`;
+      btn.title = `${v.label} (${langName(v.lang)}). Downloads once, then works offline.`;
+      btn.onclick = () => download(v.id);
+      banner.append(text, btn);
     }
-    if (elements.voiceError) elements.voiceError.classList.add('hidden');
+    banner.classList.toggle('hidden', !status && !needsVoice);
+  };
+
+  const updateVoices = () => {
+    const all = window.speechSynthesis.getVoices();
+    // eSpeak-NG on Linux lists ~100 "Name+Variant" copies of each language (~15k voices), and a
+    // <select> that size takes seconds to open. Show only the base voices, plus the saved one.
+    const base = all.filter(v => !v.name.includes('+') || v.name === uiState.settings.voiceName);
+    const voices = base.length ? base : all;
+    // Some engines load voices late without firing voiceschanged
+    const stillLoading = voices.length === 0 && retries < MAX_VOICE_RETRIES;
+    if (stillLoading) {
+      retries++;
+      setTimeout(updateVoices, 200);
+      // Rebuilding the list on every retry would close it under the user's pointer
+      if (retries > 1) {
+        if (onVoicesChanged) onVoicesChanged(voices);
+        return voices;
+      }
+    }
+    const mine = piper.NATURAL_VOICES.filter(v => downloaded.has(v.id));
+    const noVoices = !stillLoading && voices.length === 0 && mine.length === 0;
+    if (elements.voiceError) elements.voiceError.classList.toggle('hidden', !noVoices);
+    updateBanner(noVoices && !busy());
+    if (noVoices) panel?.expand();
+    panel?.render(downloaded);
+    panel?.setStatus(status, busy());
+
     if (elements.voiceSelect) {
-      elements.voiceSelect.innerHTML = '';
-
-      const voicesByLang = {};
-      const userLang = navigator.language || 'en';
-      const langDN = window.Intl && window.Intl.DisplayNames ? new Intl.DisplayNames([userLang], { type: 'language' }) : null;
-
-      voices.forEach(v => {
-        let label = v.lang || 'Unknown';
-        if (langDN && v.lang) {
-          try {
-            // Replace underscores with dashes for Intl compatibility (e.g. zh_CN -> zh-CN)
-            const normalizedLang = v.lang.replace('_', '-');
-            if (window.Intl && window.Intl.Locale) {
-              const loc = new Intl.Locale(normalizedLang);
-              const base = langDN.of(loc.language);
-              label = base.charAt(0).toUpperCase() + base.slice(1);
-            } else {
-              const baseLangCode = normalizedLang.split('-')[0];
-              const base = langDN.of(baseLangCode) || langDN.of(normalizedLang);
-              label = base.charAt(0).toUpperCase() + base.slice(1);
-            }
-          } catch (e) {
-            // Fallback to lang code if Intl fails
-          }
-        }
-        if (!voicesByLang[label]) {
-          voicesByLang[label] = [];
-        }
-        voicesByLang[label].push(v);
+      const groups = groupedOptions(voices, v => v.lang, v => {
+        const opt = new Option(v.localService ? v.name : `${v.name} (online)`, v.name);
+        opt.title = v.localService ? 'Local voice (works offline)' : 'Online voice (requires internet)';
+        return opt;
       });
+      if (mine.length) {
+        groups.unshift(optgroup('Natural voices', mine.map(v => new Option(`${v.label} (${langName(v.lang)})`, v.name))));
+      }
+      elements.voiceSelect.replaceChildren(...groups);
+      if (!voices.length && !mine.length) elements.voiceSelect.add(new Option('No voices yet: download one below', ''));
 
-      const sortedLangs = Object.keys(voicesByLang).sort();
-      sortedLangs.forEach(label => {
-        const optgroup = document.createElement('optgroup');
-        optgroup.label = label;
-        voicesByLang[label].forEach(v => {
-          const opt = document.createElement('option');
-          opt.value = v.name;
-          opt.textContent = `${v.localService ? '🖥' : '☁'} ${v.name}`;
-          opt.title = v.localService ? 'Local voice (works offline)' : 'Online voice (requires internet)';
-          optgroup.appendChild(opt);
-        });
-        elements.voiceSelect.appendChild(optgroup);
-      });
-
-      if (uiState.settings.voiceName && voices.some(v => v.name === uiState.settings.voiceName)) {
-        elements.voiceSelect.value = uiState.settings.voiceName;
-      } else {
+      const saved = uiState.settings.voiceName;
+      if (saved && [...elements.voiceSelect.options].some(o => o.value === saved)) {
+        elements.voiceSelect.value = saved;
+      } else if (!stillLoading) {
         uiState.settings.voiceName = elements.voiceSelect.value;
+        // Natural voices are the only ones: save it, or the player would have no voice to speak with
+        if (!voices.length && piper.isNaturalVoice(uiState.settings.voiceName)) {
+          chrome.storage.sync.set({ voiceName: uiState.settings.voiceName });
+        }
       }
     }
     if (onVoicesChanged) onVoicesChanged(voices);
     return voices;
   };
+
+  chrome.runtime.onMessage.addListener((msg) => {
+    const state = msg.type === 'UPDATE_UI' && msg.state;
+    if (!state) return;
+    const changed = state.voiceStatus !== undefined && state.voiceStatus !== status;
+    if (changed) status = state.voiceStatus;
+    if (state.voiceReady) {
+      // Just downloaded: switch to it
+      downloaded.add(state.voiceReady);
+      uiState.settings.voiceName = piper.naturalVoice(state.voiceReady).name;
+      chrome.storage.sync.set({ voiceName: uiState.settings.voiceName });
+      updateVoices();
+    } else if (changed) {
+      // Only the status: rebuilding the lists on every progress tick would close them under the pointer
+      updateBanner(false);
+      panel?.setStatus(status, busy());
+    }
+  });
+
+  piper.downloadedVoiceIds().then(ids => {
+    downloaded = ids;
+    updateVoices();
+  });
 
   if (speechSynthesis.onvoiceschanged !== undefined) {
     speechSynthesis.onvoiceschanged = updateVoices;
@@ -222,10 +354,12 @@ export function renderSentences(uiState, container, sendJumpCommand) {
   });
 }
 
-export function updateProgress(uiState, progressBar) {
-  if (!uiState.sentences || uiState.sentences.length === 0) return;
-  const progress = ((uiState.currentIndex + 1) / uiState.sentences.length) * 100;
-  progressBar.style.width = `${Math.min(progress, 100)}%`;
+export function updateProgress(uiState, progressBar, progressText) {
+  const total = uiState.sentences?.length;
+  if (!total) return;
+  const current = Math.min(uiState.currentIndex + 1, total);
+  progressBar.style.width = `${(current / total) * 100}%`;
+  if (progressText) progressText.textContent = `${current} / ${total}`;
 }
 
 export function togglePlayIcon(active, iconPlay, iconPause) {
@@ -245,7 +379,6 @@ export function togglePlayIcon(active, iconPlay, iconPause) {
  */
 export function setControlsEnabled(elements, enabled) {
   if (elements.btnPlay) elements.btnPlay.disabled = !enabled;
-  if (elements.btnStop) elements.btnStop.disabled = !enabled;
   if (elements.btnPrev) elements.btnPrev.disabled = !enabled;
   if (elements.btnNext) elements.btnNext.disabled = !enabled;
   if (elements.btnPrevPara) elements.btnPrevPara.disabled = !enabled;
@@ -316,68 +449,46 @@ export function saveSettings(uiState) {
 export function wireSettingsListeners(uiState, elements, extraHandlers = {}) {
   const debouncedSave = debounce(() => saveSettings(uiState), 300);
 
-  if (elements.rateRange) {
-    elements.rateRange.oninput = (e) => {
-      uiState.settings.rate = parseFloat(e.target.value);
-      if (elements.rateValue) elements.rateValue.textContent = e.target.value + "x";
-      if (elements.ratePresets) {
-        elements.ratePresets.querySelectorAll('.preset-btn').forEach(btn => {
-          btn.classList.toggle('active', parseFloat(btn.dataset.rate) === uiState.settings.rate);
-        });
-      }
+  const set = (key, value) => {
+    uiState.settings[key] = value;
+    syncControls(uiState, elements);
+  };
+
+  for (const key of ['rate', 'pitch', 'volume']) {
+    const range = elements[`${key}Range`];
+    if (!range) continue;
+    range.oninput = () => {
+      set(key, parseFloat(range.value));
       debouncedSave(); // applies mid-drag once the slider rests
     };
-    elements.rateRange.onchange = () => saveSettings(uiState);
+    range.onchange = () => saveSettings(uiState);
   }
 
-  if (elements.ratePresets) {
-    elements.ratePresets.onclick = (e) => {
-      const btn = e.target.closest('.preset-btn');
-      if (btn) {
-        const rate = parseFloat(btn.dataset.rate);
-        uiState.settings.rate = rate;
-        if (elements.rateRange) elements.rateRange.value = rate;
-        if (elements.rateValue) elements.rateValue.textContent = rate + "x";
-        
-        elements.ratePresets.querySelectorAll('.preset-btn').forEach(b => {
-          b.classList.toggle('active', b === btn);
-        });
-        
-        saveSettings(uiState);
-      }
+  const onPick = (group, key, parse, after) => {
+    if (!group) return;
+    group.onclick = (e) => {
+      const btn = e.target.closest('button[data-value]');
+      if (!btn) return;
+      set(key, parse(btn.dataset.value));
+      saveSettings(uiState);
+      after?.(uiState.settings[key]);
+    };
+  };
+  onPick(elements.ratePresets, 'rate', parseFloat);
+  if (elements.btnSpeed) {
+    // Next preset up, wrapping to the slowest
+    elements.btnSpeed.onclick = () => {
+      set('rate', RATE_PRESETS.find(r => r > uiState.settings.rate + 0.001) ?? RATE_PRESETS[0]);
+      saveSettings(uiState);
     };
   }
-
-  if (elements.pitchRange) {
-    elements.pitchRange.oninput = (e) => {
-      uiState.settings.pitch = parseFloat(e.target.value);
-      if (elements.pitchValue) elements.pitchValue.textContent = e.target.value;
-      debouncedSave();
-    };
-    elements.pitchRange.onchange = () => saveSettings(uiState);
-  }
-
-  if (elements.volumeRange) {
-    elements.volumeRange.oninput = (e) => {
-      uiState.settings.volume = parseFloat(e.target.value);
-      if (elements.volumeValue) elements.volumeValue.textContent = e.target.value;
-      debouncedSave();
-    };
-    elements.volumeRange.onchange = () => saveSettings(uiState);
-  }
+  onPick(elements.themeSeg, 'theme', String, applyTheme);
+  onPick(elements.highlightSeg, 'highlightMode', String, extraHandlers.onHighlightModeChange);
 
   if (elements.voiceSelect) {
     elements.voiceSelect.onchange = (e) => {
       uiState.settings.voiceName = e.target.value;
       saveSettings(uiState);
-    };
-  }
-
-  if (elements.highlightModeSelect) {
-    elements.highlightModeSelect.onchange = (e) => {
-      uiState.settings.highlightMode = e.target.value;
-      saveSettings(uiState);
-      if (extraHandlers.onHighlightModeChange) extraHandlers.onHighlightModeChange();
     };
   }
 
@@ -403,28 +514,6 @@ export function wireSettingsListeners(uiState, elements, extraHandlers = {}) {
   }
   if (elements.btnCloseSettings && elements.settingsPanel) {
     elements.btnCloseSettings.onclick = () => elements.settingsPanel.classList.add('hidden');
-  }
-
-  const themes = ['auto', 'light', 'dark'];
-  const cap = (s) => s[0].toUpperCase() + s.slice(1);
-  const updateThemeTitle = (theme) => {
-    const next = themes[(themes.indexOf(theme) + 1) % themes.length];
-    if (elements.btnTheme) {
-      elements.btnTheme.title = `Theme: ${cap(theme)} — click for ${cap(next)}`;
-      elements.btnTheme.setAttribute('aria-label', `Current theme: ${cap(theme)}. Click to switch to ${cap(next)}`);
-    }
-  };
-  updateThemeTitle(uiState.settings.theme || 'auto');
-
-  if (elements.btnTheme) {
-    elements.btnTheme.onclick = () => {
-      const current = uiState.settings.theme || 'auto';
-      const next = themes[(themes.indexOf(current) + 1) % themes.length];
-      uiState.settings.theme = next;
-      applyTheme(next, elements.iconTheme || null);
-      updateThemeTitle(next);
-      saveSettings(uiState);
-    };
   }
 
   if (elements.btnTestVoice) {
@@ -456,7 +545,7 @@ export function wireSettingsListeners(uiState, elements, extraHandlers = {}) {
       uiState.settings = defaultSettings;
       await saveSettings(uiState);
       await loadSharedSettings(uiState, elements);
-      applyTheme(uiState.settings.theme, elements.iconTheme || null);
+      applyTheme(uiState.settings.theme);
     };
   }
 }
@@ -471,10 +560,6 @@ export function wirePlayerControls(uiState, elements, playGuard = null) {
       if (playGuard && playGuard()) return;
       sendCommand('TOGGLE_PLAY');
     };
-  }
-
-  if (elements.btnStop) {
-    elements.btnStop.onclick = () => sendCommand('STOP');
   }
 
   if (elements.btnNext) {
@@ -503,7 +588,7 @@ export function createHandleUpdateUICallbacks(uiState, elements, extraCallbacks 
     highlightWord: (boundary) => highlightWord(uiState, elements.textContent, boundary),
     highlightCurrentSentence: () => highlightCurrentSentence(uiState, elements.textContent),
     togglePlayIcon: (active) => togglePlayIcon(active, elements.iconPlay, elements.iconPause),
-    updateProgress: () => updateProgress(uiState, elements.progressBar),
+    updateProgress: () => updateProgress(uiState, elements.progressBar, elements.progressText),
     updatePlayButtonState: () => setControlsEnabled(elements, uiState.sentences.length > 0),
     updatePlayingClass: () => {
       if (elements.textContent) elements.textContent.classList.toggle('is-playing', uiState.isPlaying && !uiState.isPaused);

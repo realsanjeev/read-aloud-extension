@@ -8,18 +8,17 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('lib/pdf.worker.m
 // --- DOM Elements ---
 const elements = {
   btnPlay: document.getElementById('btnPlay'),
-  btnStop: document.getElementById('btnStop'),
   btnPrev: document.getElementById('btnPrev'),
   btnNext: document.getElementById('btnNext'),
   btnPrevPara: document.getElementById('btnPrevPara'),
   btnNextPara: document.getElementById('btnNextPara'),
   btnSettings: document.getElementById('btnSettings'),
-  btnTheme: document.getElementById('btnTheme'),
   textContent: document.getElementById('textArea'),
   progressBar: document.getElementById('progressBar'),
+  progressText: document.getElementById('progressText'),
+  btnSpeed: document.getElementById('btnSpeed'),
   iconPlay: document.getElementById('iconPlay'),
   iconPause: document.getElementById('iconPause'),
-  iconTheme: document.getElementById('iconTheme'),
   settingsPanel: document.getElementById('settingsPanel'),
   btnCloseSettings: document.getElementById('btnCloseSettings'),
   btnReset: document.getElementById('btnReset'),
@@ -28,13 +27,16 @@ const elements = {
   voiceError: document.getElementById('voiceError'),
   rateRange: document.getElementById('rateRange'),
   rateValue: document.getElementById('rateValue'),
+  ratePresets: document.getElementById('ratePresets'),
   pitchRange: document.getElementById('pitchRange'),
   pitchValue: document.getElementById('pitchValue'),
   volumeRange: document.getElementById('volumeRange'),
   volumeValue: document.getElementById('volumeValue'),
-  highlightModeSelect: document.getElementById('highlightModeSelect'),
+  themeSeg: document.getElementById('themeSeg'),
+  highlightSeg: document.getElementById('highlightSeg'),
   chkAutoScroll: document.getElementById('chkAutoScroll'),
   dropZone: document.getElementById('dropZone'),
+  playerControls: document.getElementById('playerControls'),
   btnBrowse: document.getElementById('btnBrowse'),
   fileInput: document.getElementById('fileInput'),
 };
@@ -52,6 +54,7 @@ function updatePlayButtonState() {
 function showDropZone() {
   elements.textContent.classList.add('hidden');
   elements.dropZone.classList.remove('hidden');
+  elements.playerControls.classList.add('hidden');
   shared.setControlsEnabled(elements, false);
 }
 
@@ -70,6 +73,7 @@ async function startReading(text, positionKey) {
     return;
   }
   contentReady = true;
+  elements.playerControls.classList.remove('hidden');
   const saved = await getSavedPosition(positionKey);
   const index = saved && saved.index > 0 ? saved.index : 0;
   // This tab's id lets the background stop playback when the viewer is closed
@@ -143,7 +147,7 @@ async function loadPdfFromSource(sourceUrl) {
 document.addEventListener('DOMContentLoaded', async () => {
   shared.setControlsEnabled(elements, false);
   await shared.loadSharedSettings(uiState, elements);
-  shared.applyTheme(uiState.settings.theme, elements.iconTheme);
+  shared.applyTheme(uiState.settings.theme);
   shared.setupVoiceSelection(uiState, { voiceSelect: elements.voiceSelect, voiceError: elements.voiceError });
 
   // Wire up settings panel event listeners

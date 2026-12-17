@@ -95,6 +95,12 @@ function extractContentFromPage() {
             
             if (article && article.content) {
                 const doc = new DOMParser().parseFromString(article.content, 'text/html');
+                // textContent ignores layout: minified "<h3>A</h3><p>B</p>" or "<a>A</a><a>B</a>" reads "AB"
+                const block = /^(P|LI|H[1-6]|DIV|BR|TR|TD|TH|UL|OL|TABLE|BLOCKQUOTE|PRE|DT|DD|FIGCAPTION|SECTION|ARTICLE|HEADER|FOOTER)$/;
+                for (const el of doc.body.querySelectorAll('*')) {
+                    if (block.test(el.tagName)) { el.before('\n'); el.after('\n'); }
+                    else if (el.nextSibling?.nodeType === Node.ELEMENT_NODE) el.after(' ');
+                }
                 const text = (doc.body.textContent || doc.body.innerText || '').trim();
                 if (text.length > 100) return text;
             }
@@ -134,7 +140,7 @@ function cycleSpeed(current, direction) {
 function updateSpeedDisplay() {
     if (!miniPlayer) return;
     const display = miniPlayer.querySelector('.mini-speed-display');
-    if (display) display.textContent = currentSettings.rate.toFixed(1) + 'x';
+    if (display) display.textContent = `${parseFloat(currentSettings.rate.toFixed(2))}×`;
 }
 
 function ensureMiniPlayer() {
@@ -159,6 +165,12 @@ function ensureMiniPlayer() {
     container.setAttribute('aria-label', 'Read aloud mini player');
 
     container.innerHTML = `
+        <div class="mini-top">
+            <div class="mini-sentence" aria-live="polite" aria-atomic="true"></div>
+            <button class="mini-btn mini-close" aria-label="Close mini player">
+                <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+            </button>
+        </div>
         <div class="mini-progress-container">
             <div class="mini-progress-bar"></div>
             <span class="mini-progress-text"></span>
@@ -187,18 +199,16 @@ function ensureMiniPlayer() {
                     </svg>
                 </button>
                 <button class="mini-btn mini-stop" aria-label="Stop">
-                    <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="currentColor" stroke-linecap="round" stroke-linejoin="round">
+                    <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round">
                         <rect x="4" y="4" width="16" height="16" rx="2" ry="2"></rect>
                     </svg>
                 </button>
             </div>
-            <div class="mini-sentence" aria-live="polite" aria-atomic="true"></div>
             <div class="mini-speed">
                 <button class="mini-btn mini-speed-down" aria-label="Decrease speed">−</button>
-                <span class="mini-speed-display">1.0x</span>
+                <span class="mini-speed-display">1×</span>
                 <button class="mini-btn mini-speed-up" aria-label="Increase speed">+</button>
             </div>
-            <button class="mini-close" aria-label="Close mini player">&times;</button>
         </div>
     `;
 
@@ -219,14 +229,13 @@ function ensureMiniPlayer() {
             -webkit-backdrop-filter: blur(16px);
             border: 1px solid rgba(255, 255, 255, 0.1);
             border-radius: 16px;
-            padding: 10px 16px 12px;
+            padding: 12px 14px 10px;
             box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3);
             font-family: system-ui, -apple-system, sans-serif;
             font-size: 14px;
             color: #f1f5f9;
             transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.3s ease;
-            max-width: 380px;
-            min-width: 280px;
+            width: 320px;
             line-height: 1.4;
             box-sizing: border-box;
             z-index: 2147483647;
@@ -269,9 +278,16 @@ function ensureMiniPlayer() {
             text-align: right;
             font-variant-numeric: tabular-nums;
         }
+        .mini-top {
+            display: flex;
+            align-items: flex-start;
+            gap: 8px;
+            margin-bottom: 8px;
+        }
         .mini-body {
             display: flex;
             align-items: center;
+            justify-content: space-between;
             gap: 8px;
         }
         .mini-controls {
@@ -281,13 +297,15 @@ function ensureMiniPlayer() {
         }
         .mini-sentence {
             flex: 1;
-            white-space: nowrap;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
             overflow: hidden;
-            text-overflow: ellipsis;
             font-weight: 500;
-            max-width: 120px;
             color: #f1f5f9;
             font-size: 13px;
+            line-height: 1.4;
+            min-height: 2.8em;
         }
         .mini-speed {
             display: flex;
@@ -331,9 +349,10 @@ function ensureMiniPlayer() {
             filter: drop-shadow(0 0 4px rgba(16, 185, 129, 0.4));
         }
         .mini-speed-down, .mini-speed-up {
-            padding: 2px 4px;
-            font-size: 14px;
-            font-weight: 700;
+            width: 26px;
+            height: 26px;
+            font-size: 16px;
+            font-weight: 600;
             color: #94a3b8;
             line-height: 1;
         }
@@ -341,29 +360,16 @@ function ensureMiniPlayer() {
             color: #10b981;
             background: rgba(16, 185, 129, 0.15);
         }
+        .mini-stop, .mini-close {
+            color: #94a3b8;
+        }
         .mini-close {
-            flex-shrink: 0;
-            width: 20px;
-            height: 20px;
-            border-radius: 50%;
-            background: #475569;
-            color: white;
-            font-size: 14px;
-            font-weight: bold;
-            line-height: 1;
-            text-align: center;
-            cursor: pointer;
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            padding: 0;
-            transition: all 0.2s;
-            margin-left: 2px;
+            padding: 3px;
+            margin: -3px -4px 0 0;
         }
         .mini-close:hover {
-            background: #ef4444;
-            transform: scale(1.1);
+            color: #f87171 !important;
+            background: rgba(239, 68, 68, 0.15) !important;
         }
         .hidden {
             display: none !important;

@@ -122,6 +122,7 @@
         <ul>
             <li>The extension extracts text from the web page or PDF you are viewing using Chrome's standard APIs (<code>activeTab</code> and <code>scripting</code>).</li>
             <li>The text is read aloud using Chrome's native Speech Synthesis engine (<code>chrome.tts</code> or <code>window.speechSynthesis</code>).</li>
+            <li>If you download a ✨ natural voice, the extension fetches that voice model once from Hugging Face (<code>huggingface.co</code>) and then generates speech on your device. Only the model files are requested; your text is never sent.</li>
             <li>The text content of the pages you read is <strong>never</strong> uploaded, stored, or transmitted to any external servers.</li>
         </ul>
 

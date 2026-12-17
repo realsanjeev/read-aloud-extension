@@ -7,7 +7,7 @@ const isFirefox = !chrome.offscreen;
 
 // Commands from UI / content scripts that are proxied to the player
 const PLAYER_COMMANDS = new Set([
-    'PAUSE', 'STOP', 'TOGGLE_PLAY', 'NEXT', 'PREV', 'NEXT_PARA', 'PREV_PARA', 'JUMP', 'TEST', 'GET_STATE'
+    'PAUSE', 'STOP', 'TOGGLE_PLAY', 'NEXT', 'PREV', 'NEXT_PARA', 'PREV_PARA', 'JUMP', 'TEST', 'GET_STATE', 'DOWNLOAD_VOICE'
 ]);
 const PLAYER_SETTINGS = ['voiceName', 'rate', 'pitch', 'volume', 'highlightMode'];
 
@@ -44,8 +44,10 @@ function ensurePlayer() {
         } else {
             await chrome.offscreen.createDocument({
                 url: PLAYER_URL,
-                reasons: ['AUDIO_PLAYBACK'],
-                justification: 'Text-to-Speech playback',
+                // WORKERS: Chrome closes AUDIO_PLAYBACK-only documents after 30 s of silence,
+                // which would cut off a natural voice download
+                reasons: ['AUDIO_PLAYBACK', 'WORKERS'],
+                justification: 'Text-to-Speech playback; the natural voice is synthesized in a worker',
             });
         }
         const { session, sessionIndex = 0 } = await chrome.storage.session.get(['session', 'sessionIndex']);

@@ -5,22 +5,21 @@ import * as shared from './ui-shared.js';
 // --- DOM Elements ---
 const elements = {
   btnPlay: document.getElementById('btnPlay'),
-  btnStop: document.getElementById('btnStop'),
   btnPrev: document.getElementById('btnPrev'),
   btnNext: document.getElementById('btnNext'),
   btnPrevPara: document.getElementById('btnPrevPara'),
   btnNextPara: document.getElementById('btnNextPara'),
   btnSettings: document.getElementById('btnSettings'),
-  btnTheme: document.getElementById('btnTheme'),
   btnStartOver: document.getElementById('btnStartOver'),
   keepReadingItem: document.getElementById('keepReadingItem'),
   chkKeepReading: document.getElementById('chkKeepReading'),
   keepReadingSite: document.getElementById('keepReadingSite'),
   textContent: document.getElementById('textArea'),
   progressBar: document.getElementById('progressBar'),
+  progressText: document.getElementById('progressText'),
+  btnSpeed: document.getElementById('btnSpeed'),
   iconPlay: document.getElementById('iconPlay'),
   iconPause: document.getElementById('iconPause'),
-  iconTheme: document.getElementById('iconTheme'),
   resumePrompt: document.getElementById('resumePrompt'),
   btnCopy: document.getElementById('btnCopy'),
   btnDownload: document.getElementById('btnDownload'),
@@ -36,7 +35,8 @@ const elements = {
   pitchValue: document.getElementById('pitchValue'),
   volumeRange: document.getElementById('volumeRange'),
   volumeValue: document.getElementById('volumeValue'),
-  highlightModeSelect: document.getElementById('highlightModeSelect'),
+  themeSeg: document.getElementById('themeSeg'),
+  highlightSeg: document.getElementById('highlightSeg'),
   ratePresets: document.getElementById('ratePresets'),
   chkAutoScroll: document.getElementById('chkAutoScroll'),
   chkMiniPlayer: document.getElementById('chkMiniPlayer'),
@@ -144,7 +144,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   await shared.loadSharedSettings(uiState, elements);
   const hadSavedVoice = !!uiState.settings.voiceName;
-  shared.applyTheme(uiState.settings.theme, elements.iconTheme);
+  shared.applyTheme(uiState.settings.theme);
   
   // Set up voice selection using UI elements
   voices = shared.setupVoiceSelection(uiState, { voiceSelect: elements.voiceSelect, voiceError: elements.voiceError }, (v) => {
