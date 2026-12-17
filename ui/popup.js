@@ -43,7 +43,7 @@ const elements = {
 };
 
 // --- Global State ---
-let uiState = shared.createBaseState();
+const uiState = shared.createBaseState();
 uiState.settings.miniPlayer = true; // Popup specific default
 
 let voices = [];
@@ -83,10 +83,10 @@ function updatePlayButtonState() {
   if (elements.btnDownload) elements.btnDownload.disabled = !hasContent;
 }
 
+const updateCallbacks = shared.createHandleUpdateUICallbacks(uiState, elements, { updatePlayButtonState });
+
 function handleUpdateUI(state) {
-  shared.handleUpdateUI(uiState, state, shared.createHandleUpdateUICallbacks(uiState, elements, {
-    updatePlayButtonState: updatePlayButtonState
-  }));
+  shared.handleUpdateUI(uiState, state, updateCallbacks);
 }
 
 // --- Export Functions ---
@@ -172,7 +172,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     return false;
   });
 
-  // Issue #4: Seekable progress bar
+  // Seekable progress bar
   const progressContainer = document.getElementById('progressContainer');
   if (progressContainer) {
     progressContainer.addEventListener('click', (e) => {

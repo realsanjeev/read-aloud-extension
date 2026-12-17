@@ -23,7 +23,7 @@ export function createBaseState() {
   };
 }
 
-export function isElementInViewport(el, parent) {
+function isElementInViewport(el, parent) {
   const rect = el.getBoundingClientRect();
   const parentRect = parent.getBoundingClientRect();
   return (
@@ -282,9 +282,7 @@ export function setupVoiceSelection(uiState, elements, onVoicesChanged = null) {
     updateVoices();
   });
 
-  if (speechSynthesis.onvoiceschanged !== undefined) {
-    speechSynthesis.onvoiceschanged = updateVoices;
-  }
+  speechSynthesis.onvoiceschanged = updateVoices;
   return updateVoices();
 }
 
@@ -321,37 +319,38 @@ export function handleUpdateUI(uiState, state, callbacks) {
   if (callbacks.updatePlayButtonState) callbacks.updatePlayButtonState();
 }
 
+// The highlighted elements, so moving the highlight doesn't search the whole document
+let highlighted = null;
+let highlightedWord = null;
+
 export function renderSentences(uiState, container, sendJumpCommand) {
-  container.innerHTML = "";
+  highlighted = highlightedWord = null;
   const breaks = new Set(uiState.lineBreaks);
+  const byWord = uiState.settings.highlightMode === 'word';
   container.onclick = (e) => {
     const sentenceEl = e.target.closest('[data-index]');
     if (sentenceEl) sendJumpCommand(Number(sentenceEl.dataset.index));
   };
+  const frag = document.createDocumentFragment(); // one DOM insertion for the whole text
   uiState.sentences.forEach((sentence, index) => {
-    if (breaks.has(index)) {
-      container.appendChild(document.createElement('br'));
-      container.appendChild(document.createElement('br'));
-    }
-
+    if (breaks.has(index)) frag.append(document.createElement('br'), document.createElement('br'));
     const span = document.createElement('span');
-    if (uiState.settings.highlightMode === 'word') {
-      const words = sentence.split(/(\s+)/);
-      words.forEach((word, widx) => {
+    if (byWord) {
+      // Words and the whitespace between them: highlightWord() counts characters through all of them
+      for (const word of sentence.split(/(\s+)/)) {
         const wspan = document.createElement('span');
         wspan.textContent = word;
         wspan.className = 'word';
-        wspan.dataset.sentenceIndex = index;
-        wspan.dataset.wordIndex = widx;
-        span.appendChild(wspan);
-      });
+        span.append(wspan);
+      }
     } else {
       span.textContent = sentence + " ";
     }
     span.id = `sentence-${index}`;
     span.dataset.index = index;
-    container.appendChild(span);
+    frag.append(span);
   });
+  container.replaceChildren(frag);
 }
 
 export function updateProgress(uiState, progressBar, progressText) {
@@ -363,13 +362,8 @@ export function updateProgress(uiState, progressBar, progressText) {
 }
 
 export function togglePlayIcon(active, iconPlay, iconPause) {
-  if (active) {
-    iconPlay.classList.add('hidden');
-    iconPause.classList.remove('hidden');
-  } else {
-    iconPlay.classList.remove('hidden');
-    iconPause.classList.add('hidden');
-  }
+  iconPlay.classList.toggle('hidden', active);
+  iconPause.classList.toggle('hidden', !active);
 }
 
 // --- Shared controller functions (eliminates popup/pdf-viewer duplication) ---
@@ -378,25 +372,29 @@ export function togglePlayIcon(active, iconPlay, iconPause) {
  * Enable or disable all player control buttons.
  */
 export function setControlsEnabled(elements, enabled) {
-  if (elements.btnPlay) elements.btnPlay.disabled = !enabled;
-  if (elements.btnPrev) elements.btnPrev.disabled = !enabled;
-  if (elements.btnNext) elements.btnNext.disabled = !enabled;
-  if (elements.btnPrevPara) elements.btnPrevPara.disabled = !enabled;
-  if (elements.btnNextPara) elements.btnNextPara.disabled = !enabled;
+  for (const key of ['btnPlay', 'btnPrev', 'btnNext', 'btnPrevPara', 'btnNextPara']) {
+    if (elements[key]) elements[key].disabled = !enabled;
+  }
 }
 
 /**
  * Highlight the current sentence in the text area and optionally auto-scroll.
  */
+function setHighlight(el) {
+  if (el === highlighted) return false;
+  highlighted?.classList.remove('highlight');
+  highlightedWord?.classList.remove('word-highlight');
+  highlighted = el;
+  highlightedWord = null;
+  el?.classList.add('highlight');
+  return true;
+}
+
 export function highlightCurrentSentence(uiState, textContent) {
-  document.querySelectorAll('.highlight').forEach(el => el.classList.remove('highlight'));
-  document.querySelectorAll('.word-highlight').forEach(el => el.classList.remove('word-highlight'));
   const el = document.getElementById(`sentence-${uiState.currentIndex}`);
-  if (el) {
-    el.classList.add('highlight');
-    if (uiState.settings.autoScroll && !isElementInViewport(el, textContent)) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
+  // Only on a change: updates also arrive for play/pause, and a repeat scroll would fight the user's
+  if (setHighlight(el) && el && uiState.settings.autoScroll && !isElementInViewport(el, textContent)) {
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 }
 
@@ -404,18 +402,18 @@ export function highlightCurrentSentence(uiState, textContent) {
  * Highlight a specific word within a sentence (word-level highlight mode).
  */
 export function highlightWord(uiState, textContent, boundary) {
-  document.querySelectorAll('.word-highlight').forEach(el => el.classList.remove('word-highlight'));
   const sentenceEl = document.getElementById(`sentence-${boundary.sentenceIndex}`);
   if (!sentenceEl) return;
-
-  sentenceEl.classList.add('highlight');
+  setHighlight(sentenceEl);
+  highlightedWord?.classList.remove('word-highlight');
+  highlightedWord = null;
 
   let charCount = 0;
-  const words = sentenceEl.querySelectorAll('.word');
-  for (const wspan of words) {
+  for (const wspan of sentenceEl.children) {
     const wordLen = wspan.textContent.length;
     if (charCount + wordLen > boundary.charIndex) {
       wspan.classList.add('word-highlight');
+      highlightedWord = wspan;
       if (uiState.settings.autoScroll && !isElementInViewport(wspan, textContent)) {
         wspan.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }

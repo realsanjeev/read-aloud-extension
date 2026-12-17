@@ -1,18 +1,12 @@
-// content.js - Optimized Content Extraction + Floating Mini-Player for Read Aloud Extension
+// content.js - Content extraction + floating mini-player for Read Aloud Extension
 
-// Guard against duplicate injection (e.g. popup reopened, extension reloaded)
-if (window.__readAloudContentScriptLoaded) {
-    console.log("[ReadAloud] Content script already loaded, skipping re-injection.");
-} else {
+// Injected on every extraction: run once per page
+if (!window.__readAloudContentScriptLoaded) {
 window.__readAloudContentScriptLoaded = true;
 
-console.log("[ReadAloud] Content script loaded.");
-
-let shadowHost = null;
-let shadowRoot = null;
 let miniPlayer = null;
+let ui = null; // the mini-player's elements, found once
 let playerSentences = [];
-let playerLineBreaks = [];
 let currentSentenceText = "";
 let lastKnownIndex = 0;
 let wasEverActive = false;
@@ -101,7 +95,7 @@ function extractContentFromPage() {
                     if (block.test(el.tagName)) { el.before('\n'); el.after('\n'); }
                     else if (el.nextSibling?.nodeType === Node.ELEMENT_NODE) el.after(' ');
                 }
-                const text = (doc.body.textContent || doc.body.innerText || '').trim();
+                const text = doc.body.textContent.trim();
                 if (text.length > 100) return text;
             }
         } catch (e) {
@@ -138,9 +132,7 @@ function cycleSpeed(current, direction) {
 }
 
 function updateSpeedDisplay() {
-    if (!miniPlayer) return;
-    const display = miniPlayer.querySelector('.mini-speed-display');
-    if (display) display.textContent = `${parseFloat(currentSettings.rate.toFixed(2))}×`;
+    if (ui) ui.speed.textContent = `${parseFloat(currentSettings.rate.toFixed(2))}×`;
 }
 
 function ensureMiniPlayer() {
@@ -151,12 +143,12 @@ function ensureMiniPlayer() {
     }
 
     // 1. Create Shadow Host
-    shadowHost = document.createElement('div');
+    const shadowHost = document.createElement('div');
     shadowHost.id = 'read-aloud-mini-player-host';
     shadowHost.style.cssText = 'all: initial; position: fixed; bottom: 0; right: 0; z-index: 2147483647;';
-    
+
     // 2. Attach Shadow Root
-    shadowRoot = shadowHost.attachShadow({ mode: 'open' });
+    const shadowRoot = shadowHost.attachShadow({ mode: 'open' });
 
     // 3. Create Container inside Shadow DOM
     const container = document.createElement('div');
@@ -226,7 +218,6 @@ function ensureMiniPlayer() {
             right: 32px;
             background: rgba(30, 41, 59, 0.95);
             backdrop-filter: blur(16px);
-            -webkit-backdrop-filter: blur(16px);
             border: 1px solid rgba(255, 255, 255, 0.1);
             border-radius: 16px;
             padding: 12px 14px 10px;
@@ -330,7 +321,7 @@ function ensureMiniPlayer() {
             justify-content: center;
             padding: 5px;
             border-radius: 8px;
-            transition: all 0.2s;
+            transition: background-color 0.2s, color 0.2s, opacity 0.2s;
             opacity: 0.85;
             flex-shrink: 0;
         }
@@ -384,11 +375,16 @@ function ensureMiniPlayer() {
         }
     `;
 
-    shadowRoot.appendChild(style);
-    shadowRoot.appendChild(container);
+    shadowRoot.append(style, container);
     document.body.appendChild(shadowHost);
-    
+
     miniPlayer = container;
+    const $ = (sel) => container.querySelector(sel);
+    ui = {
+        sentence: $('.mini-sentence'), progressBar: $('.mini-progress-bar'), progressText: $('.mini-progress-text'),
+        toggle: $('.mini-toggle'), playIcon: $('.mini-icon-play'), pauseIcon: $('.mini-icon-pause'),
+        prev: $('.mini-prev'), next: $('.mini-next'), speed: $('.mini-speed-display'),
+    };
 
     // --- Dragging Logic ---
     // Restore position if saved
@@ -429,52 +425,37 @@ function ensureMiniPlayer() {
     safeSendMessage({ type: 'GET_STATE' }).then((r) => r?.state && updateMiniPlayer(r.state));
 
     // Event listeners inside Shadow Root
-    container.querySelector('.mini-toggle').addEventListener('click', (e) => {
+    const changeSpeed = (direction) => {
+        const newRate = cycleSpeed(currentSettings.rate, direction);
+        if (newRate === currentSettings.rate) return;
+        currentSettings.rate = newRate;
+        updateSpeedDisplay();
+        chrome.storage.sync.set({ rate: newRate });
+    };
+    const actions = {
+        'mini-toggle': () => safeSendMessage({ type: 'TOGGLE_PLAY' }),
+        'mini-prev': () => safeSendMessage({ type: 'PREV' }),
+        'mini-next': () => safeSendMessage({ type: 'NEXT' }),
+        'mini-stop': () => safeSendMessage({ type: 'STOP' }),
+        'mini-close': () => {
+            closedByUser = true;
+            safeSendMessage({ type: 'STOP' });
+            hideMiniPlayer();
+        },
+        'mini-speed-down': () => changeSpeed(-1),
+        'mini-speed-up': () => changeSpeed(1),
+    };
+    container.addEventListener('click', (e) => {
+        const btn = e.target.closest('button');
+        const action = btn && actions[[...btn.classList].find(c => c in actions)];
+        if (!action) return;
         e.stopPropagation();
-        safeSendMessage({ type: 'TOGGLE_PLAY' });
-    });
-    container.querySelector('.mini-prev').addEventListener('click', (e) => {
-        e.stopPropagation();
-        safeSendMessage({ type: 'PREV' });
-    });
-    container.querySelector('.mini-next').addEventListener('click', (e) => {
-        e.stopPropagation();
-        safeSendMessage({ type: 'NEXT' });
-    });
-    container.querySelector('.mini-stop').addEventListener('click', (e) => {
-        e.stopPropagation();
-        safeSendMessage({ type: 'STOP' });
-    });
-    container.querySelector('.mini-close').addEventListener('click', (e) => {
-        e.stopPropagation();
-        closedByUser = true;
-        safeSendMessage({ type: 'STOP' });
-        hideMiniPlayer();
-    });
-    container.querySelector('.mini-speed-down').addEventListener('click', (e) => {
-        e.stopPropagation();
-        const newRate = cycleSpeed(currentSettings.rate, -1);
-        if (newRate !== currentSettings.rate) {
-            currentSettings.rate = newRate;
-            updateSpeedDisplay();
-            chrome.storage.sync.set({ rate: newRate });
-        }
-    });
-    container.querySelector('.mini-speed-up').addEventListener('click', (e) => {
-        e.stopPropagation();
-        const newRate = cycleSpeed(currentSettings.rate, 1);
-        if (newRate !== currentSettings.rate) {
-            currentSettings.rate = newRate;
-            updateSpeedDisplay();
-            chrome.storage.sync.set({ rate: newRate });
-        }
+        action();
     });
 }
 
 function hideMiniPlayer() {
-    if (miniPlayer && !miniPlayer.classList.contains('is-hidden')) {
-        miniPlayer.classList.add('is-hidden');
-    }
+    miniPlayer?.classList.add('is-hidden');
 }
 
 function updateMiniPlayer(state) {
@@ -482,9 +463,6 @@ function updateMiniPlayer(state) {
 
     if (state.sentences && state.sentences.length > 0) {
         playerSentences = state.sentences;
-    }
-    if (state.lineBreaks) {
-        playerLineBreaks = state.lineBreaks;
     }
     if (state.settings) {
         currentSettings = { ...currentSettings, ...state.settings };
@@ -509,45 +487,22 @@ function updateMiniPlayer(state) {
     const sentence = playerSentences[displayIndex] || '';
     const totalSentences = state.totalSentences || playerSentences.length;
 
-    // Update sentence text
-    const sentenceEl = miniPlayer.querySelector('.mini-sentence');
-    if (sentenceEl && sentence !== currentSentenceText) {
-        sentenceEl.textContent = sentence;
-        sentenceEl.title = sentence;
-        currentSentenceText = sentence;
+    if (sentence !== currentSentenceText) {
+        ui.sentence.textContent = ui.sentence.title = currentSentenceText = sentence;
     }
 
-    // Update progress bar
-    const progressBar = miniPlayer.querySelector('.mini-progress-bar');
-    const progressText = miniPlayer.querySelector('.mini-progress-text');
-    if (progressBar && totalSentences > 0) {
-        const pct = Math.min(((displayIndex + 1) / totalSentences) * 100, 100);
-        progressBar.style.setProperty('--mini-progress', pct + '%');
-    }
-    if (progressText && totalSentences > 0) {
-        progressText.textContent = `${displayIndex + 1}/${totalSentences}`;
+    if (totalSentences > 0) {
+        ui.progressBar.style.setProperty('--mini-progress', Math.min(((displayIndex + 1) / totalSentences) * 100, 100) + '%');
+        ui.progressText.textContent = `${displayIndex + 1}/${totalSentences}`;
     }
 
-    // Update play/pause icon
-    const toggleBtn = miniPlayer.querySelector('.mini-toggle');
-    const playIcon = miniPlayer.querySelector('.mini-icon-play');
-    const pauseIcon = miniPlayer.querySelector('.mini-icon-pause');
+    const playing = state.isPlaying && !state.isPaused;
+    ui.playIcon.classList.toggle('hidden', playing);
+    ui.pauseIcon.classList.toggle('hidden', !playing);
+    ui.toggle.classList.toggle('active', playing);
 
-    if (state.isPlaying && !state.isPaused) {
-        playIcon.classList.add('hidden');
-        pauseIcon.classList.remove('hidden');
-        toggleBtn.classList.add('active');
-    } else {
-        playIcon.classList.remove('hidden');
-        pauseIcon.classList.add('hidden');
-        toggleBtn.classList.remove('active');
-    }
-
-    // Update prev/next buttons
-    const prevBtn = miniPlayer.querySelector('.mini-prev');
-    const nextBtn = miniPlayer.querySelector('.mini-next');
-    if (prevBtn) prevBtn.disabled = displayIndex <= 0;
-    if (nextBtn) nextBtn.disabled = displayIndex >= (playerSentences.length - 1);
+    ui.prev.disabled = displayIndex <= 0;
+    ui.next.disabled = displayIndex >= (playerSentences.length - 1);
 
     // Update speed display
     updateSpeedDisplay();

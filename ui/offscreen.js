@@ -157,6 +157,7 @@ function handleMessage(msg, sender, sendResponse) {
                 playerState.tabId = null;
                 playerState.tabUrl = null;
                 playerState.sentences = [];
+                playerState.lineBreaks = [];
                 sendUpdate(null, { fullPayload: true });
                 sendResponse({ status: 'ok' });
             });
@@ -311,8 +312,6 @@ function prev() {
     }
 }
 
-// Note: JUMP is handled via initPlayer(null, msg.index, null, true) in the message handler.
-
 function nextParagraph() {
     if (playerState.lineBreaks.length === 0) {
         next();
@@ -387,7 +386,7 @@ function speakCurrentSentence() {
 
     utter.onstart = () => {
         errorRetryCount = 0;
-        setVoiceStatus(''); // clears a natural voice's error, after switching voices
+        setVoiceStatus(''); // announces the sentence; also clears a natural voice's error after switching voices
     };
 
     utter.onend = onSentenceEnd;
@@ -438,16 +437,16 @@ function onSentenceEnd() {
 }
 
 // Natural voices have no word boundary events, so only sentences are highlighted.
-// The next sentence is synthesized while this one plays, so there's no gap between them.
+// The next few sentences are synthesized while this one plays, so there's no gap between them.
+const NATURAL_LOOKAHEAD = 5; // ≤ 1,000 characters, about a minute of audio
 function speakNatural(text) {
     const settings = playerState.settings;
     piper.speak(text, settings, {
         onstart: () => {
             errorRetryCount = 0;
-            playerState.voiceStatus = '';
-            sendUpdate();
-            const nextText = playerState.sentences[playerState.currentIndex + 1];
-            if (nextText) piper.prefetch(nextText, settings);
+            setVoiceStatus(''); // announces the sentence
+            const i = playerState.currentIndex + 1;
+            piper.prefetch(playerState.sentences.slice(i, i + NATURAL_LOOKAHEAD), settings);
         },
         onend: onSentenceEnd,
         // Usually the voice download failed: retrying every sentence would only skip through the page
@@ -466,7 +465,6 @@ function sendUpdate(sendResponse = null, extra = {}) {
         finished: playerState.finished,
         currentIndex: playerState.currentIndex,
         totalSentences: playerState.sentences.length,
-        lineBreaks: playerState.lineBreaks,
         tabId: playerState.tabId,
         tabUrl: playerState.tabUrl,
         voiceStatus: playerState.voiceStatus,
@@ -478,9 +476,11 @@ function sendUpdate(sendResponse = null, extra = {}) {
         ...extra
     };
 
-    // If we're responding to GET_STATE or INIT, we MUST send sentences
+    // The text only goes out when it changed or was asked for: every other update is a
+    // sentence tick, broadcast to the popup and relayed to the page's mini-player.
     if (sendResponse || extra.fullPayload) {
         state.sentences = playerState.sentences;
+        state.lineBreaks = playerState.lineBreaks;
     }
 
     if (sendResponse) {

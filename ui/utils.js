@@ -1,18 +1,10 @@
 // utils.js — Shared utilities for popup, pdf-viewer, and offscreen
 
-/**
- * Returns a debounced version of fn that delays invocation by `delay` ms.
- * @param {Function} fn
- * @param {number} delay
- * @returns {Function}
- */
 export function debounce(fn, delay) {
     let timer = null;
-    return function (...args) {
+    return (...args) => {
         clearTimeout(timer);
-        timer = setTimeout(() => {
-            try { fn.apply(this, args); } catch (e) { console.error('Debounced fn error:', e); }
-        }, delay);
+        timer = setTimeout(() => fn(...args), delay);
     };
 }
 

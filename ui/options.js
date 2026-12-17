@@ -18,7 +18,7 @@ const elements = {
   chkMiniPlayer: document.getElementById('chkMiniPlayer'),
 };
 
-let uiState = shared.createBaseState();
+const uiState = shared.createBaseState();
 uiState.settings.miniPlayer = true;
 
 document.addEventListener('DOMContentLoaded', async () => {

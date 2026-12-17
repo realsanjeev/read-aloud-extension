@@ -43,7 +43,7 @@ const elements = {
 };
 
 // --- Global State ---
-let uiState = shared.createBaseState();
+const uiState = shared.createBaseState();
 let contentReady = false;
 
 // --- Helpers ---
@@ -241,19 +241,22 @@ document.addEventListener('DOMContentLoaded', async () => {
 async function extractPdfText(source) {
   const param = (source instanceof Uint8Array) ? { data: source } : { url: source };
   const pdf = await pdfjsLib.getDocument({ ...param, isEvalSupported: false }).promise;
-  const pages = [];
-  for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
-    const page = await pdf.getPage(pageNum);
-    pages.push({ height: page.view[3] - page.view[1], items: (await page.getTextContent()).items });
+  try {
+    // All pages requested at once: the pdf.js worker pipelines them instead of one round trip each
+    const pages = await Promise.all(Array.from({ length: pdf.numPages }, async (_, i) => {
+      const page = await pdf.getPage(i + 1);
+      return { height: page.view[3] - page.view[1], items: (await page.getTextContent()).items };
+    }));
+    return pdfPagesToText(pages);
+  } finally {
+    pdf.destroy(); // only the text is kept: free the parsed document and its worker
   }
-  return pdfPagesToText(pages);
 }
 
 // --- Communication ---
 
+const updateCallbacks = shared.createHandleUpdateUICallbacks(uiState, elements);
+
 chrome.runtime.onMessage.addListener((msg) => {
-  if (msg.type === 'UPDATE_UI') {
-    shared.handleUpdateUI(uiState, msg.state, shared.createHandleUpdateUICallbacks(uiState, elements));
-  }
-  return false;
+  if (msg.type === 'UPDATE_UI') shared.handleUpdateUI(uiState, msg.state, updateCallbacks);
 });
