@@ -7,51 +7,40 @@
   <link rel="stylesheet" href="../assets/style.css">
   <style>
     body {
+      width: auto;
+      height: auto;
+      overflow: auto;
       display: flex;
       justify-content: center;
       padding: 40px 20px;
-      background: var(--bg-color);
-      color: var(--text-color);
-      margin: 0;
+      background: var(--bg-secondary);
       min-height: 100vh;
-      box-sizing: border-box;
     }
     .options-container {
       width: 100%;
-      max-width: 600px;
-      background: var(--surface-color);
-      border-radius: 12px;
-      padding: 30px;
-      box-shadow: 0 4px 12px var(--border-color);
+      max-width: 520px;
+      background: var(--bg-color);
+      border: 1px solid var(--border-color);
+      border-radius: 16px;
+      padding: 28px;
+      box-shadow: var(--shadow-md);
       height: fit-content;
     }
     .options-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-bottom: 24px;
-      border-bottom: 1px solid var(--border-color);
-      padding-bottom: 16px;
+      margin-bottom: 8px;
     }
     .options-header h1 {
-      margin: 0;
-      font-size: 1.5rem;
-      color: var(--primary-color);
+      font-size: 1.25rem;
+      color: var(--text-main);
       display: flex;
       align-items: center;
       gap: 10px;
     }
-    .setting-item {
-      margin-bottom: 20px;
-    }
-    .settings-footer {
-      margin-top: 30px;
-      display: flex;
-      gap: 10px;
-      padding-top: 20px;
-      border-top: 1px solid var(--border-color);
+    .options-header svg {
+      color: var(--primary-color);
     }
   </style>
+  <script src="theme-init.js"></script>
 </head>
 <body>
   <div class="options-container">
@@ -63,79 +52,74 @@
         </svg>
         Read Aloud Settings
       </h1>
-      <button id="btnTheme" class="icon-btn" title="Toggle Theme" aria-label="Toggle dark mode">
-        <svg id="iconTheme" viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
-        </svg>
-      </button>
     </div>
 
-    <div class="setting-item">
-      <label>Voice</label>
-      <select id="voiceSelect" class="form-select"></select>
-      <div id="voiceError" class="voice-error hidden">This browser has no voices of its own. Download a ✨ natural voice below to start reading.</div>
-    </div>
-
-    <div class="setting-item">
-      <label>Highlight Mode</label>
-      <select id="highlightModeSelect" class="form-select">
-        <option value="sentence">Sentence</option>
-        <option value="word">Word</option>
-      </select>
-    </div>
-
-    <div class="setting-item">
-      <label>Speed: <span id="rateValue">1.0x</span></label>
-      <input type="range" id="rateRange" min="0.5" max="3.0" step="0.1" value="1.0">
-      <div class="preset-buttons" id="ratePresets">
-        <button class="preset-btn" data-rate="0.5">0.5x</button>
-        <button class="preset-btn" data-rate="0.75">0.75x</button>
-        <button class="preset-btn active" data-rate="1.0">1.0x</button>
-        <button class="preset-btn" data-rate="1.25">1.25x</button>
-        <button class="preset-btn" data-rate="1.5">1.5x</button>
-        <button class="preset-btn" data-rate="2.0">2.0x</button>
+    <section class="settings-section">
+      <h4>Voice</h4>
+      <div class="voice-row">
+        <select id="voiceSelect" class="form-select" aria-label="Voice"></select>
+        <button id="btnTestVoice" type="button" class="icon-btn" title="Test voice" aria-label="Test voice">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"></polygon></svg>
+        </button>
       </div>
-    </div>
+      <div id="voiceError" class="voice-error hidden">This browser has no voices of its own. Download a natural voice below to start reading.</div>
+    </section>
 
-    <div class="setting-item">
-      <label>Pitch: <span id="pitchValue">1.0</span></label>
-      <input type="range" id="pitchRange" min="0.5" max="2.0" step="0.1" value="1.0">
-    </div>
+    <section class="settings-section">
+      <h4>Playback</h4>
+      <div class="slider-row">
+        <label for="rateRange">Speed</label>
+        <input type="range" id="rateRange" min="0.5" max="3.0" step="0.1" value="1.0">
+        <output id="rateValue" for="rateRange">1×</output>
+      </div>
+      <div id="ratePresets" class="segmented full" role="group" aria-label="Speed presets"><button type="button" data-value="0.75">0.75×</button><button type="button" data-value="1">1×</button><button type="button" data-value="1.25">1.25×</button><button type="button" data-value="1.5">1.5×</button><button type="button" data-value="2">2×</button></div>
+      <div class="slider-row">
+        <label for="pitchRange">Pitch</label>
+        <input type="range" id="pitchRange" min="0.5" max="2.0" step="0.1" value="1.0">
+        <output id="pitchValue" for="pitchRange">1.0</output>
+      </div>
+      <div class="slider-row">
+        <label for="volumeRange">Volume</label>
+        <input type="range" id="volumeRange" min="0" max="1.0" step="0.1" value="1.0">
+        <output id="volumeValue" for="volumeRange">100%</output>
+      </div>
+    </section>
 
-    <div class="setting-item">
-      <label>Volume: <span id="volumeValue">1.0</span></label>
-      <input type="range" id="volumeRange" min="0" max="1.0" step="0.1" value="1.0">
-    </div>
-
-    <div class="setting-item checkbox-item">
-      <label class="checkbox-label">
-        <input type="checkbox" id="chkAutoScroll">
+    <section class="settings-section">
+      <h4>Display</h4>
+      <div class="setting-row">
+        <span id="themeLabel">Theme</span>
+        <div id="themeSeg" class="segmented" role="group" aria-labelledby="themeLabel"><button type="button" data-value="auto">Auto</button><button type="button" data-value="light">Light</button><button type="button" data-value="dark">Dark</button></div>
+      </div>
+      <div class="setting-row">
+        <span id="highlightLabel">Highlight</span>
+        <div id="highlightSeg" class="segmented" role="group" aria-labelledby="highlightLabel"><button type="button" data-value="sentence">Sentence</button><button type="button" data-value="word">Word</button></div>
+      </div>
+      <label class="setting-row">
         <span>Auto-scroll to current sentence</span>
+        <input type="checkbox" id="chkAutoScroll" class="switch" role="switch">
       </label>
-    </div>
-
-    <div class="setting-item checkbox-item">
-      <label class="checkbox-label">
-        <input type="checkbox" id="chkMiniPlayer">
-        <span>Show in-page mini-player</span>
+      <label class="setting-row">
+        <span>In-page mini-player</span>
+        <input type="checkbox" id="chkMiniPlayer" class="switch" role="switch">
       </label>
-    </div>
+    </section>
 
-    <div class="setting-item">
-      <label>Keyboard Shortcuts</label>
+    <section class="settings-section">
+      <h4>Keyboard shortcuts</h4>
       <div class="shortcuts-grid">
-        <div class="shortcut-row"><kbd>Alt</kbd>&nbsp;+&nbsp;<kbd>O</kbd> <span>Play / Stop</span></div>
-        <div class="shortcut-row"><kbd>Alt</kbd>&nbsp;+&nbsp;<kbd>P</kbd> <span>Pause / Resume</span></div>
-        <div class="shortcut-row"><kbd>Alt</kbd>&nbsp;+&nbsp;<kbd>.</kbd> <span>Next sentence</span></div>
-        <div class="shortcut-row"><kbd>Alt</kbd>&nbsp;+&nbsp;<kbd>,</kbd> <span>Previous sentence</span></div>
+        <div class="shortcut-row"><span><kbd>Alt</kbd> + <kbd>O</kbd></span> Play / Stop</div>
+        <div class="shortcut-row"><span><kbd>Alt</kbd> + <kbd>P</kbd></span> Pause / Resume</div>
+        <div class="shortcut-row"><span><kbd>Alt</kbd> + <kbd>.</kbd></span> Next sentence</div>
+        <div class="shortcut-row"><span><kbd>Alt</kbd> + <kbd>,</kbd></span> Previous sentence</div>
       </div>
-      <p class="shortcuts-hint">Customize shortcuts at <code>chrome://extensions/shortcuts</code></p>
-    </div>
+      <p class="setting-hint">Change them at <code>chrome://extensions/shortcuts</code></p>
+    </section>
 
     <div class="settings-footer">
-      <button id="btnTestVoice" class="text-btn">Test Voice</button>
-      <button id="btnReset" class="text-btn secondary">Reset Defaults</button>
+      <button id="btnReset" type="button" class="text-btn secondary">Reset to defaults</button>
     </div>
-    <div class="options-credit" style="margin-top: 24px; border-top: 1px solid var(--border-color); padding-top: 16px; display: flex; justify-content: space-between; align-items: center;">
+    <div class="options-credit" style="margin-top: 20px; display: flex; justify-content: space-between; align-items: center;">
       <a href="https://bhandarisanjeev.com.np" target="_blank" title="Visit Developer Portfolio" style="display: flex; align-items: center; gap: 6px; color: var(--text-secondary); text-decoration: none; font-size: 0.85rem; font-weight: 500; transition: color 0.2s;">
         <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
           <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>

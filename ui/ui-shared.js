@@ -32,18 +32,42 @@ export function isElementInViewport(el, parent) {
   );
 }
 
-export function applyTheme(theme, iconTheme) {
-  const root = document.documentElement;
-  if (theme === 'dark') {
-    root.setAttribute('data-theme', 'dark');
-    if (iconTheme) iconTheme.innerHTML = `<circle cx="12" cy="12" r="5"></circle><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"></path>`;
-  } else if (theme === 'light') {
-    root.setAttribute('data-theme', 'light');
-    if (iconTheme) iconTheme.innerHTML = `<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>`;
-  } else {
-    root.setAttribute('data-theme', 'auto');
-    if (iconTheme) iconTheme.innerHTML = `<circle cx="12" cy="12" r="5"></circle><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"></path>`;
+export function applyTheme(theme) {
+  const t = ['light', 'dark'].includes(theme) ? theme : 'auto';
+  document.documentElement.dataset.theme = t;
+  localStorage.setItem('theme', t); // read by theme-init.js before the next first paint
+}
+
+const RATE_PRESETS = [0.75, 1, 1.25, 1.5, 2];
+
+const formatValue = {
+  rate: (v) => `${parseFloat(v.toFixed(2))}×`,
+  pitch: (v) => v.toFixed(1),
+  volume: (v) => `${Math.round(v * 100)}%`,
+};
+
+/** Mark the button whose data-value matches as the pressed one. */
+function markSegment(group, value) {
+  group?.querySelectorAll('button[data-value]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.value === String(value))));
+}
+
+/** Show uiState.settings in every settings control the page has. */
+export function syncControls(uiState, elements) {
+  const s = uiState.settings;
+  for (const key of ['rate', 'pitch', 'volume']) {
+    const range = elements[`${key}Range`];
+    if (range) {
+      range.value = s[key];
+      range.style.setProperty('--fill', `${(s[key] - range.min) / (range.max - range.min) * 100}%`);
+    }
+    if (elements[`${key}Value`]) elements[`${key}Value`].textContent = formatValue[key](s[key]);
   }
+  markSegment(elements.ratePresets, s.rate);
+  if (elements.btnSpeed) elements.btnSpeed.textContent = formatValue.rate(s.rate);
+  markSegment(elements.themeSeg, s.theme);
+  markSegment(elements.highlightSeg, s.highlightMode);
+  if (elements.chkAutoScroll) elements.chkAutoScroll.checked = s.autoScroll;
+  if (elements.chkMiniPlayer) elements.chkMiniPlayer.checked = !!s.miniPlayer;
 }
 
 export async function loadSharedSettings(uiState, elements) {
@@ -62,21 +86,7 @@ export async function loadSharedSettings(uiState, elements) {
   });
 
   if (data.miniPlayer !== undefined) uiState.settings.miniPlayer = data.miniPlayer;
-
-  if (elements.rateRange) elements.rateRange.value = uiState.settings.rate;
-  if (elements.rateValue) elements.rateValue.textContent = uiState.settings.rate + "x";
-  if (elements.ratePresets) {
-    elements.ratePresets.querySelectorAll('.preset-btn').forEach(btn => {
-      btn.classList.toggle('active', parseFloat(btn.dataset.rate) === uiState.settings.rate);
-    });
-  }
-  if (elements.pitchRange) elements.pitchRange.value = uiState.settings.pitch;
-  if (elements.pitchValue) elements.pitchValue.textContent = uiState.settings.pitch;
-  if (elements.volumeRange) elements.volumeRange.value = uiState.settings.volume;
-  if (elements.volumeValue) elements.volumeValue.textContent = uiState.settings.volume;
-  if (elements.highlightModeSelect) elements.highlightModeSelect.value = uiState.settings.highlightMode;
-  if (elements.chkAutoScroll) elements.chkAutoScroll.checked = uiState.settings.autoScroll;
-  if (elements.chkMiniPlayer) elements.chkMiniPlayer.checked = uiState.settings.miniPlayer;
+  syncControls(uiState, elements);
 }
 
 const langNames = new Intl.DisplayNames([navigator.language || 'en'], { type: 'language' });
@@ -117,20 +127,23 @@ function groupedOptions(items, lang, makeOption) {
  */
 function createNaturalVoicesPanel(anchor, onDownload) {
   const panel = document.createElement('div');
-  panel.className = 'setting-item natural-voices';
+  panel.className = 'natural-voices';
   panel.innerHTML = `
-    <label for="naturalVoiceSelect">✨ Natural voices</label>
-    <p class="setting-hint">Human-sounding voices that run on your device. Each downloads once, then works offline.</p>
-    <div class="natural-row">
-      <select id="naturalVoiceSelect" class="form-select"></select>
-      <button type="button" class="text-btn natural-download">Download</button>
-    </div>
+    <details>
+      <summary>Get natural voices</summary>
+      <p class="setting-hint">Human-sounding voices that run on your device. Each downloads once, then works offline.</p>
+      <div class="natural-row">
+        <select id="naturalVoiceSelect" class="form-select" aria-label="Natural voice"></select>
+        <button type="button" class="btn natural-download">Download</button>
+      </div>
+    </details>
     <div class="natural-status hidden" role="status"></div>`;
   anchor.after(panel);
 
+  const details = panel.querySelector('details');
+
   const select = panel.querySelector('select');
   const button = panel.querySelector('button');
-  const row = panel.querySelector('.natural-row');
   const status = panel.querySelector('.natural-status');
   const sizeLabel = () => {
     const v = piper.naturalVoice(select.value);
@@ -146,8 +159,11 @@ function createNaturalVoicesPanel(anchor, onDownload) {
       select.replaceChildren(...groupedOptions(offered, v => v.lang, v => new Option(`${v.label} (${langName(v.lang)})`, v.id)));
       const recommended = piper.recommendedVoice();
       select.value = offered.some(v => v.id === keep) ? keep : (downloaded.has(recommended.id) ? offered[0]?.id : recommended.id) ?? '';
-      row.classList.toggle('hidden', offered.length === 0);
+      details.classList.toggle('hidden', offered.length === 0);
       sizeLabel();
+    },
+    expand() {
+      details.open = true;
     },
     setStatus(text, busy) {
       status.textContent = text;
@@ -169,7 +185,7 @@ export function setupVoiceSelection(uiState, elements, onVoicesChanged = null) {
     sendCommand('DOWNLOAD_VOICE', { voice: id });
     updateVoices();
   };
-  const panel = elements.voiceSelect && createNaturalVoicesPanel(elements.voiceSelect.closest('.setting-item') || elements.voiceSelect, download);
+  const panel = elements.voiceSelect && createNaturalVoicesPanel(elements.voiceError || elements.voiceSelect, download);
 
   // With no voices at all, the banner offers one download in a click; otherwise it shows the player's status
   const updateBanner = (needsVoice) => {
@@ -192,7 +208,11 @@ export function setupVoiceSelection(uiState, elements, onVoicesChanged = null) {
   };
 
   const updateVoices = () => {
-    const voices = window.speechSynthesis.getVoices();
+    const all = window.speechSynthesis.getVoices();
+    // eSpeak-NG on Linux lists ~100 "Name+Variant" copies of each language (~15k voices), and a
+    // <select> that size takes seconds to open. Show only the base voices, plus the saved one.
+    const base = all.filter(v => !v.name.includes('+') || v.name === uiState.settings.voiceName);
+    const voices = base.length ? base : all;
     // Some engines load voices late without firing voiceschanged
     const stillLoading = voices.length === 0 && retries < MAX_VOICE_RETRIES;
     if (stillLoading) {
@@ -208,17 +228,18 @@ export function setupVoiceSelection(uiState, elements, onVoicesChanged = null) {
     const noVoices = !stillLoading && voices.length === 0 && mine.length === 0;
     if (elements.voiceError) elements.voiceError.classList.toggle('hidden', !noVoices);
     updateBanner(noVoices && !busy());
+    if (noVoices) panel?.expand();
     panel?.render(downloaded);
     panel?.setStatus(status, busy());
 
     if (elements.voiceSelect) {
       const groups = groupedOptions(voices, v => v.lang, v => {
-        const opt = new Option(`${v.localService ? '🖥' : '☁'} ${v.name}`, v.name);
+        const opt = new Option(v.localService ? v.name : `${v.name} (online)`, v.name);
         opt.title = v.localService ? 'Local voice (works offline)' : 'Online voice (requires internet)';
         return opt;
       });
       if (mine.length) {
-        groups.unshift(optgroup('✨ Natural voices', mine.map(v => new Option(`✨ ${v.label} (${langName(v.lang)})`, v.name))));
+        groups.unshift(optgroup('Natural voices', mine.map(v => new Option(`${v.label} (${langName(v.lang)})`, v.name))));
       }
       elements.voiceSelect.replaceChildren(...groups);
       if (!voices.length && !mine.length) elements.voiceSelect.add(new Option('No voices yet: download one below', ''));
@@ -333,10 +354,12 @@ export function renderSentences(uiState, container, sendJumpCommand) {
   });
 }
 
-export function updateProgress(uiState, progressBar) {
-  if (!uiState.sentences || uiState.sentences.length === 0) return;
-  const progress = ((uiState.currentIndex + 1) / uiState.sentences.length) * 100;
-  progressBar.style.width = `${Math.min(progress, 100)}%`;
+export function updateProgress(uiState, progressBar, progressText) {
+  const total = uiState.sentences?.length;
+  if (!total) return;
+  const current = Math.min(uiState.currentIndex + 1, total);
+  progressBar.style.width = `${(current / total) * 100}%`;
+  if (progressText) progressText.textContent = `${current} / ${total}`;
 }
 
 export function togglePlayIcon(active, iconPlay, iconPause) {
@@ -356,7 +379,6 @@ export function togglePlayIcon(active, iconPlay, iconPause) {
  */
 export function setControlsEnabled(elements, enabled) {
   if (elements.btnPlay) elements.btnPlay.disabled = !enabled;
-  if (elements.btnStop) elements.btnStop.disabled = !enabled;
   if (elements.btnPrev) elements.btnPrev.disabled = !enabled;
   if (elements.btnNext) elements.btnNext.disabled = !enabled;
   if (elements.btnPrevPara) elements.btnPrevPara.disabled = !enabled;
@@ -427,68 +449,46 @@ export function saveSettings(uiState) {
 export function wireSettingsListeners(uiState, elements, extraHandlers = {}) {
   const debouncedSave = debounce(() => saveSettings(uiState), 300);
 
-  if (elements.rateRange) {
-    elements.rateRange.oninput = (e) => {
-      uiState.settings.rate = parseFloat(e.target.value);
-      if (elements.rateValue) elements.rateValue.textContent = e.target.value + "x";
-      if (elements.ratePresets) {
-        elements.ratePresets.querySelectorAll('.preset-btn').forEach(btn => {
-          btn.classList.toggle('active', parseFloat(btn.dataset.rate) === uiState.settings.rate);
-        });
-      }
+  const set = (key, value) => {
+    uiState.settings[key] = value;
+    syncControls(uiState, elements);
+  };
+
+  for (const key of ['rate', 'pitch', 'volume']) {
+    const range = elements[`${key}Range`];
+    if (!range) continue;
+    range.oninput = () => {
+      set(key, parseFloat(range.value));
       debouncedSave(); // applies mid-drag once the slider rests
     };
-    elements.rateRange.onchange = () => saveSettings(uiState);
+    range.onchange = () => saveSettings(uiState);
   }
 
-  if (elements.ratePresets) {
-    elements.ratePresets.onclick = (e) => {
-      const btn = e.target.closest('.preset-btn');
-      if (btn) {
-        const rate = parseFloat(btn.dataset.rate);
-        uiState.settings.rate = rate;
-        if (elements.rateRange) elements.rateRange.value = rate;
-        if (elements.rateValue) elements.rateValue.textContent = rate + "x";
-        
-        elements.ratePresets.querySelectorAll('.preset-btn').forEach(b => {
-          b.classList.toggle('active', b === btn);
-        });
-        
-        saveSettings(uiState);
-      }
+  const onPick = (group, key, parse, after) => {
+    if (!group) return;
+    group.onclick = (e) => {
+      const btn = e.target.closest('button[data-value]');
+      if (!btn) return;
+      set(key, parse(btn.dataset.value));
+      saveSettings(uiState);
+      after?.(uiState.settings[key]);
+    };
+  };
+  onPick(elements.ratePresets, 'rate', parseFloat);
+  if (elements.btnSpeed) {
+    // Next preset up, wrapping to the slowest
+    elements.btnSpeed.onclick = () => {
+      set('rate', RATE_PRESETS.find(r => r > uiState.settings.rate + 0.001) ?? RATE_PRESETS[0]);
+      saveSettings(uiState);
     };
   }
-
-  if (elements.pitchRange) {
-    elements.pitchRange.oninput = (e) => {
-      uiState.settings.pitch = parseFloat(e.target.value);
-      if (elements.pitchValue) elements.pitchValue.textContent = e.target.value;
-      debouncedSave();
-    };
-    elements.pitchRange.onchange = () => saveSettings(uiState);
-  }
-
-  if (elements.volumeRange) {
-    elements.volumeRange.oninput = (e) => {
-      uiState.settings.volume = parseFloat(e.target.value);
-      if (elements.volumeValue) elements.volumeValue.textContent = e.target.value;
-      debouncedSave();
-    };
-    elements.volumeRange.onchange = () => saveSettings(uiState);
-  }
+  onPick(elements.themeSeg, 'theme', String, applyTheme);
+  onPick(elements.highlightSeg, 'highlightMode', String, extraHandlers.onHighlightModeChange);
 
   if (elements.voiceSelect) {
     elements.voiceSelect.onchange = (e) => {
       uiState.settings.voiceName = e.target.value;
       saveSettings(uiState);
-    };
-  }
-
-  if (elements.highlightModeSelect) {
-    elements.highlightModeSelect.onchange = (e) => {
-      uiState.settings.highlightMode = e.target.value;
-      saveSettings(uiState);
-      if (extraHandlers.onHighlightModeChange) extraHandlers.onHighlightModeChange();
     };
   }
 
@@ -514,28 +514,6 @@ export function wireSettingsListeners(uiState, elements, extraHandlers = {}) {
   }
   if (elements.btnCloseSettings && elements.settingsPanel) {
     elements.btnCloseSettings.onclick = () => elements.settingsPanel.classList.add('hidden');
-  }
-
-  const themes = ['auto', 'light', 'dark'];
-  const cap = (s) => s[0].toUpperCase() + s.slice(1);
-  const updateThemeTitle = (theme) => {
-    const next = themes[(themes.indexOf(theme) + 1) % themes.length];
-    if (elements.btnTheme) {
-      elements.btnTheme.title = `Theme: ${cap(theme)} — click for ${cap(next)}`;
-      elements.btnTheme.setAttribute('aria-label', `Current theme: ${cap(theme)}. Click to switch to ${cap(next)}`);
-    }
-  };
-  updateThemeTitle(uiState.settings.theme || 'auto');
-
-  if (elements.btnTheme) {
-    elements.btnTheme.onclick = () => {
-      const current = uiState.settings.theme || 'auto';
-      const next = themes[(themes.indexOf(current) + 1) % themes.length];
-      uiState.settings.theme = next;
-      applyTheme(next, elements.iconTheme || null);
-      updateThemeTitle(next);
-      saveSettings(uiState);
-    };
   }
 
   if (elements.btnTestVoice) {
@@ -567,7 +545,7 @@ export function wireSettingsListeners(uiState, elements, extraHandlers = {}) {
       uiState.settings = defaultSettings;
       await saveSettings(uiState);
       await loadSharedSettings(uiState, elements);
-      applyTheme(uiState.settings.theme, elements.iconTheme || null);
+      applyTheme(uiState.settings.theme);
     };
   }
 }
@@ -582,10 +560,6 @@ export function wirePlayerControls(uiState, elements, playGuard = null) {
       if (playGuard && playGuard()) return;
       sendCommand('TOGGLE_PLAY');
     };
-  }
-
-  if (elements.btnStop) {
-    elements.btnStop.onclick = () => sendCommand('STOP');
   }
 
   if (elements.btnNext) {
@@ -614,7 +588,7 @@ export function createHandleUpdateUICallbacks(uiState, elements, extraCallbacks 
     highlightWord: (boundary) => highlightWord(uiState, elements.textContent, boundary),
     highlightCurrentSentence: () => highlightCurrentSentence(uiState, elements.textContent),
     togglePlayIcon: (active) => togglePlayIcon(active, elements.iconPlay, elements.iconPause),
-    updateProgress: () => updateProgress(uiState, elements.progressBar),
+    updateProgress: () => updateProgress(uiState, elements.progressBar, elements.progressText),
     updatePlayButtonState: () => setControlsEnabled(elements, uiState.sentences.length > 0),
     updatePlayingClass: () => {
       if (elements.textContent) elements.textContent.classList.toggle('is-playing', uiState.isPlaying && !uiState.isPaused);

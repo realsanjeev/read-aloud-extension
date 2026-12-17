@@ -1,10 +1,8 @@
 import * as shared from './ui-shared.js';
 
 const elements = {
-  btnTheme: document.getElementById('btnTheme'),
   btnTestVoice: document.getElementById('btnTestVoice'),
   btnReset: document.getElementById('btnReset'),
-  iconTheme: document.getElementById('iconTheme'),
   voiceSelect: document.getElementById('voiceSelect'),
   voiceError: document.getElementById('voiceError'),
   rateRange: document.getElementById('rateRange'),
@@ -14,7 +12,8 @@ const elements = {
   pitchValue: document.getElementById('pitchValue'),
   volumeRange: document.getElementById('volumeRange'),
   volumeValue: document.getElementById('volumeValue'),
-  highlightModeSelect: document.getElementById('highlightModeSelect'),
+  themeSeg: document.getElementById('themeSeg'),
+  highlightSeg: document.getElementById('highlightSeg'),
   chkAutoScroll: document.getElementById('chkAutoScroll'),
   chkMiniPlayer: document.getElementById('chkMiniPlayer'),
 };
@@ -24,7 +23,7 @@ uiState.settings.miniPlayer = true;
 
 document.addEventListener('DOMContentLoaded', async () => {
   await shared.loadSharedSettings(uiState, elements);
-  shared.applyTheme(uiState.settings.theme, elements.iconTheme);
+  shared.applyTheme(uiState.settings.theme);
   shared.setupVoiceSelection(uiState, { voiceSelect: elements.voiceSelect, voiceError: elements.voiceError });
 
   shared.wireSettingsListeners(uiState, elements);
