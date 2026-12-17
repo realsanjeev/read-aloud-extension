@@ -2,6 +2,7 @@
 import { getSavedPosition, sitePattern } from './utils.js';
 import * as shared from './ui-shared.js';
 import * as pdfjsLib from '../lib/pdf.min.mjs';
+import { pdfPagesToText } from './pdf-text.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('lib/pdf.worker.min.mjs');
 
@@ -239,49 +240,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 async function extractPdfText(source) {
   const param = (source instanceof Uint8Array) ? { data: source } : { url: source };
-  const loadingTask = pdfjsLib.getDocument({ ...param, isEvalSupported: false });
-  const pdf = await loadingTask.promise;
-  let fullText = "";
-
+  const pdf = await pdfjsLib.getDocument({ ...param, isEvalSupported: false }).promise;
+  const pages = [];
   for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
     const page = await pdf.getPage(pageNum);
-    const pageContent = await page.getTextContent();
-    const items = pageContent.items;
-
-    if (items.length === 0) continue;
-
-    items.sort((a, b) => {
-      const yDiff = b.transform[5] - a.transform[5];
-      if (Math.abs(yDiff) > 5) return yDiff;
-      return a.transform[4] - b.transform[4];
-    });
-
-    let pageText = "";
-    let lastItem = null;
-
-    for (const item of items) {
-      if (!item.str.trim()) continue;
-
-      if (lastItem) {
-        const yDiff = Math.abs(item.transform[5] - lastItem.transform[5]);
-        const xDiff = item.transform[4] - (lastItem.transform[4] + lastItem.width);
-        
-        if (yDiff > 5) {
-          pageText += (yDiff > 15) ? "\n\n" : "\n";
-        } else if (xDiff > item.height * 0.5) {
-          pageText += " ";
-        }
-      }
-
-      pageText += item.str;
-      lastItem = item;
-    }
-
-    if (pageNum > 1) fullText += "\n\n";
-    fullText += pageText;
+    pages.push({ height: page.view[3] - page.view[1], items: (await page.getTextContent()).items });
   }
-
-  return fullText.trim();
+  return pdfPagesToText(pages);
 }
 
 // --- Communication ---
