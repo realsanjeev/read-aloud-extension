@@ -95,6 +95,12 @@ function extractContentFromPage() {
             
             if (article && article.content) {
                 const doc = new DOMParser().parseFromString(article.content, 'text/html');
+                // textContent ignores layout: minified "<h3>A</h3><p>B</p>" or "<a>A</a><a>B</a>" reads "AB"
+                const block = /^(P|LI|H[1-6]|DIV|BR|TR|TD|TH|UL|OL|TABLE|BLOCKQUOTE|PRE|DT|DD|FIGCAPTION|SECTION|ARTICLE|HEADER|FOOTER)$/;
+                for (const el of doc.body.querySelectorAll('*')) {
+                    if (block.test(el.tagName)) { el.before('\n'); el.after('\n'); }
+                    else if (el.nextSibling?.nodeType === Node.ELEMENT_NODE) el.after(' ');
+                }
                 const text = (doc.body.textContent || doc.body.innerText || '').trim();
                 if (text.length > 100) return text;
             }
