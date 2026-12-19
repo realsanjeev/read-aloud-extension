@@ -16,6 +16,12 @@
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
   },
+  "cross_origin_embedder_policy": {
+    "value": "require-corp"
+  },
+  "cross_origin_opener_policy": {
+    "value": "same-origin"
+  },
   "optional_host_permissions": [
     "http://*/",
     "https://*/",
@@ -35,7 +41,8 @@
   },
   "background": {
     "service_worker": "scripts/background.js",
-    "scripts": ["scripts/background.js"]
+    "scripts": ["scripts/background.js"],
+    "type": "module"
   },
   "icons": {
     "16": "assets/icons/icon-16.png",

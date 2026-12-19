@@ -153,7 +153,17 @@
       </div>
       <div class="player-meta">
         <span id="progressText" class="progress-text"></span>
-        <button id="btnSpeed" type="button" class="speed-chip" title="Change speed" aria-label="Playback speed">1×</button>
+        <div class="meta-actions">
+          <!-- The page changed under the loaded text, e.g. it was translated after reading started -->
+          <button id="btnReload" type="button" class="speed-chip icon-chip hidden" title="Read the page again (e.g. after translating it)" aria-label="Read the page again">
+            <svg viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2.5" fill="none"
+              stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="23 4 23 10 17 10"></polyline>
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+            </svg>
+          </button>
+          <button id="btnSpeed" type="button" class="speed-chip" title="Change speed" aria-label="Playback speed">1×</button>
+        </div>
       </div>
 
       <!-- Buttons -->

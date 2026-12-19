@@ -7,11 +7,11 @@ cd "$(dirname "$0")"
 rm -rf dist
 mkdir -p dist/chrome dist/firefox
 
-# Only what the extension needs at runtime
-FILES="assets docs lib scripts ui manifest.json README.md LICENSE"
-for item in $FILES; do
-    cp -r "$item" dist/chrome/
-    cp -r "$item" dist/firefox/
+# Only what the extension needs at runtime: the store promo tile, the 512px icon and the
+# privacy policy page are listing material, hosted elsewhere
+FILES="assets/style.css assets/icons/icon-16.png assets/icons/icon-48.png assets/icons/icon-128.png lib scripts ui manifest.json LICENSE"
+for dir in dist/chrome dist/firefox; do
+    tar cf - $FILES | tar xf - -C "$dir"
 done
 
 # manifest.json runs unpacked in both browsers (each ignores the other's background key);
@@ -31,6 +31,8 @@ edit('dist/chrome', m => {
 edit('dist/firefox', m => {
   delete m.background.service_worker;
   delete m.minimum_chrome_version;
+  delete m.cross_origin_embedder_policy;
+  delete m.cross_origin_opener_policy;
   m.permissions = m.permissions.filter(p => p !== 'offscreen');
 });
 "

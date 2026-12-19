@@ -8,9 +8,10 @@ const LIB = new URL('../lib/piper/', import.meta.url).href;
 const CACHE = 'piper-voices';
 
 // Bundled runtime: extensions may not load code from a CDN.
-// One thread: more need cross-origin isolation, and Piper already runs faster than real time.
+// Threads: ort uses half the cores (up to 4) when the page is cross-origin isolated, which the
+// manifest's cross_origin_* keys turn on in Chrome: about 1.7x faster than the one thread it
+// uses otherwise (the Firefox build drops those keys).
 ort.env.wasm.wasmPaths = LIB;
-ort.env.wasm.numThreads = 1;
 
 // --- Downloads ---
 
@@ -70,15 +71,20 @@ function loadVoice(url, onProgress) {
     return loaded.voice;
 }
 
-// eSpeak runs as a command-line program: a fresh module per sentence, fed the cached binaries
+// eSpeak runs as a command-line program: a fresh instance per sentence. The wasm is compiled
+// once and the 18 MB data file is mapped into each instance's file system without a copy.
 let phonemizerFiles = null;
 
 async function phonemize(text, espeakVoice) {
-    phonemizerFiles ??= Promise.all(['piper_phonemize.wasm', 'piper_phonemize.data'].map(f => fetch(LIB + f).then(r => r.arrayBuffer())));
-    const [wasmBinary, data] = await phonemizerFiles;
+    phonemizerFiles ??= Promise.all([
+        fetch(LIB + 'piper_phonemize.wasm').then(r => r.arrayBuffer()).then(b => WebAssembly.compile(b)),
+        fetch(LIB + 'piper_phonemize.data').then(r => r.arrayBuffer()),
+    ]);
+    const [wasm, data] = await phonemizerFiles;
     let ids = [];
     const module = await createPiperPhonemize({
-        wasmBinary,
+        // Synchronous instantiation is allowed in workers; its errors reject the module promise
+        instantiateWasm: (imports, receive) => receive(new WebAssembly.Instance(wasm, imports)),
         getPreloadedPackage: () => data,
         locateFile: (f) => LIB + f,
         print: (line) => { ids = ids.concat(JSON.parse(line).phoneme_ids); },

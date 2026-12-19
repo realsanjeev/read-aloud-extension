@@ -114,7 +114,7 @@ let worker = null;
 let nextId = 0;
 const jobs = new Map();  // id -> { resolve, reject }
 const cache = new Map(); // `${voice}|${rate}|${text}` -> Promise<{ audio, sampleRate }>
-const CACHE_SIZE = 8;    // current sentence, the prefetched next one, and a few back for rewind
+const CACHE_SIZE = 32;   // clauses: the current sentence's, the prefetched ones ahead, a few back for rewind
 let onProgress = () => {};
 
 /** fn(voiceId, pct): download progress; pct is -1 when the size is unknown. */
@@ -163,20 +163,50 @@ function synth(text, voiceName, rate) {
     return cache.get(key);
 }
 
+// Synthesis runs at about real time on one thread, so a sentence is synthesized clause by
+// clause: playback starts when the first clause is ready, not the whole sentence.
+const MIN_CLAUSE = 40;
+
+export function clauses(text) {
+    const out = [];
+    for (const part of text.split(/(?<=[,;:])\s+/)) {
+        if (out.length && (out.at(-1).length < MIN_CLAUSE || part.length < MIN_CLAUSE)) out[out.length - 1] += ' ' + part;
+        else out.push(part);
+    }
+    return out;
+}
+
 // --- Playback (Web Audio) ---
 
 let ctx = null;
-let current = null; // { cancelled, source }
+let gain = null;    // one volume node for every sentence
+let current = null; // { cancelled, sources }
 
 export function stop() {
+    ahead = null;
     if (!current) return;
     current.cancelled = true;
-    current.source?.stop();
+    for (const source of current.sources) source.stop();
     current = null;
 }
 
-export function prefetch(text, { voiceName, rate = 1 }) {
-    synth(text, voiceName, rate).catch(() => {});
+// One sentence of lookahead isn't enough either: "Introduction." ends long before a
+// 200-character sentence after it is ready. Keeping the worker busy on the next few builds a
+// buffer. One job at a time, so a skip waits for at most one stale clause in the worker's queue.
+let ahead = null;   // { texts: clauses still to synthesize, voiceName, rate }
+let pumping = false;
+
+export function prefetch(texts, { voiceName, rate = 1 }) {
+    ahead = { texts: texts.flatMap(clauses), voiceName, rate };
+    if (pumping) return;
+    pumping = true;
+    (async () => {
+        while (ahead?.texts.length) {
+            const { texts, voiceName, rate } = ahead;
+            await synth(texts.shift(), voiceName, rate).catch(() => {});
+        }
+        pumping = false;
+    })();
 }
 
 /**
@@ -185,28 +215,39 @@ export function prefetch(text, { voiceName, rate = 1 }) {
  */
 export async function speak(text, { voiceName, rate = 1, volume = 1 }, { onstart, onend, onerror }) {
     stop();
-    const me = (current = { cancelled: false, source: null });
+    const me = (current = { cancelled: false, sources: [] });
     try {
-        const { audio, sampleRate } = await synth(text, voiceName, rate);
-        if (me.cancelled) return;
-        ctx ??= new AudioContext();
+        const parts = clauses(text).map(t => synth(t, voiceName, rate));
+        if (!ctx) {
+            ctx = new AudioContext();
+            gain = ctx.createGain();
+            gain.connect(ctx.destination);
+        }
         if (ctx.state === 'suspended') await ctx.resume();
-        if (me.cancelled) return;
-
-        const buffer = ctx.createBuffer(1, audio.length, sampleRate);
-        buffer.copyToChannel(audio, 0);
-        const gain = ctx.createGain();
         gain.gain.value = volume;
-        const source = (me.source = ctx.createBufferSource());
-        source.buffer = buffer;
-        source.connect(gain).connect(ctx.destination);
-        source.onended = () => {
+
+        let at = 0; // clauses are scheduled back to back, so there's no gap at the joins
+        for (const [i, part] of parts.entries()) {
+            const { audio, sampleRate } = await part;
             if (me.cancelled) return;
-            current = null;
-            onend();
-        };
-        source.start();
-        onstart();
+            const buffer = ctx.createBuffer(1, audio.length, sampleRate);
+            buffer.copyToChannel(audio, 0);
+            const source = ctx.createBufferSource();
+            source.buffer = buffer;
+            source.connect(gain);
+            at = Math.max(at, ctx.currentTime);
+            source.start(at);
+            at += buffer.duration;
+            me.sources.push(source);
+            if (i === parts.length - 1) {
+                source.onended = () => {
+                    if (me.cancelled) return;
+                    current = null;
+                    onend();
+                };
+            }
+            if (i === 0) onstart();
+        }
     } catch (e) {
         if (!me.cancelled) onerror(e);
     }

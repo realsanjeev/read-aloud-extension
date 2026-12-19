@@ -2,6 +2,7 @@
 import { getSavedPosition, sitePattern } from './utils.js';
 import * as shared from './ui-shared.js';
 import * as pdfjsLib from '../lib/pdf.min.mjs';
+import { pdfPagesToText } from './pdf-text.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('lib/pdf.worker.min.mjs');
 
@@ -42,7 +43,7 @@ const elements = {
 };
 
 // --- Global State ---
-let uiState = shared.createBaseState();
+const uiState = shared.createBaseState();
 let contentReady = false;
 
 // --- Helpers ---
@@ -198,10 +199,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       e.preventDefault();
       elements.dropZone.classList.remove('dragover');
       const file = e.dataTransfer.files[0];
-      if (file && file.type === 'application/pdf') {
+      if (file?.type === 'application/pdf') {
         await handleLocalFile(file);
       } else {
-        alert("Please drop a valid PDF file.");
+        elements.dropZone.querySelector('.drop-zone-text').textContent = 'That isn\'t a PDF. Drop a PDF file, or click to browse.';
       }
     });
   }
@@ -239,56 +240,23 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 async function extractPdfText(source) {
   const param = (source instanceof Uint8Array) ? { data: source } : { url: source };
-  const loadingTask = pdfjsLib.getDocument({ ...param, isEvalSupported: false });
-  const pdf = await loadingTask.promise;
-  let fullText = "";
-
-  for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
-    const page = await pdf.getPage(pageNum);
-    const pageContent = await page.getTextContent();
-    const items = pageContent.items;
-
-    if (items.length === 0) continue;
-
-    items.sort((a, b) => {
-      const yDiff = b.transform[5] - a.transform[5];
-      if (Math.abs(yDiff) > 5) return yDiff;
-      return a.transform[4] - b.transform[4];
-    });
-
-    let pageText = "";
-    let lastItem = null;
-
-    for (const item of items) {
-      if (!item.str.trim()) continue;
-
-      if (lastItem) {
-        const yDiff = Math.abs(item.transform[5] - lastItem.transform[5]);
-        const xDiff = item.transform[4] - (lastItem.transform[4] + lastItem.width);
-        
-        if (yDiff > 5) {
-          pageText += (yDiff > 15) ? "\n\n" : "\n";
-        } else if (xDiff > item.height * 0.5) {
-          pageText += " ";
-        }
-      }
-
-      pageText += item.str;
-      lastItem = item;
-    }
-
-    if (pageNum > 1) fullText += "\n\n";
-    fullText += pageText;
+  const pdf = await pdfjsLib.getDocument({ ...param, isEvalSupported: false }).promise;
+  try {
+    // All pages requested at once: the pdf.js worker pipelines them instead of one round trip each
+    const pages = await Promise.all(Array.from({ length: pdf.numPages }, async (_, i) => {
+      const page = await pdf.getPage(i + 1);
+      return { height: page.view[3] - page.view[1], items: (await page.getTextContent()).items };
+    }));
+    return pdfPagesToText(pages);
+  } finally {
+    pdf.destroy(); // only the text is kept: free the parsed document and its worker
   }
-
-  return fullText.trim();
 }
 
 // --- Communication ---
 
+const updateCallbacks = shared.createHandleUpdateUICallbacks(uiState, elements);
+
 chrome.runtime.onMessage.addListener((msg) => {
-  if (msg.type === 'UPDATE_UI') {
-    shared.handleUpdateUI(uiState, msg.state, shared.createHandleUpdateUICallbacks(uiState, elements));
-  }
-  return false;
+  if (msg.type === 'UPDATE_UI') shared.handleUpdateUI(uiState, msg.state, updateCallbacks);
 });
