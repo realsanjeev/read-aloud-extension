@@ -294,7 +294,6 @@ let highlightedWord = null;
 function renderSentences(uiState, container) {
   highlighted = highlightedWord = null;
   const breaks = new Set(uiState.lineBreaks);
-  const byWord = uiState.settings.highlightMode === 'word';
   container.onclick = (e) => {
     const sentenceEl = e.target.closest('[data-index]');
     if (sentenceEl) sendCommand('JUMP', { index: Number(sentenceEl.dataset.index) });
@@ -303,18 +302,7 @@ function renderSentences(uiState, container) {
   uiState.sentences.forEach((sentence, index) => {
     if (breaks.has(index)) frag.append(document.createElement('br'), document.createElement('br'));
     const span = document.createElement('span');
-    if (byWord) {
-      // Words and the whitespace between them: highlightWord() counts characters through all of them
-      for (const word of sentence.split(/(\s+)/)) {
-        const wspan = document.createElement('span');
-        wspan.textContent = word;
-        wspan.className = 'word';
-        span.append(wspan);
-      }
-      span.append(' '); // between sentences, as in sentence mode; a text node, so not counted as a word
-    } else {
-      span.textContent = sentence + " ";
-    }
+    span.textContent = sentence + " "; // word mode splits a sentence into words when it's spoken
     span.id = `sentence-${index}`;
     span.dataset.index = index;
     frag.append(span);
@@ -369,6 +357,12 @@ function highlightWord(uiState, textContent, boundary) {
   highlightedWord?.classList.remove('word-highlight');
   highlightedWord = null;
 
+  // Split on first use, not in renderSentences(): a book has ~200k words, seconds to build up front.
+  // Words and the whitespace between them: the loop below counts characters through all of them.
+  if (!sentenceEl.firstElementChild) {
+    const words = sentenceEl.textContent.slice(0, -1).split(/(\s+)/); // minus the space between sentences
+    sentenceEl.replaceChildren(...words.map(w => Object.assign(document.createElement('span'), { textContent: w, className: 'word' })), ' ');
+  }
   let charCount = 0;
   for (const wspan of sentenceEl.children) {
     const wordLen = wspan.textContent.length;
