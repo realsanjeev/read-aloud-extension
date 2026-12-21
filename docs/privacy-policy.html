@@ -94,7 +94,7 @@
 <body>
     <div class="container">
         <h1>Privacy Policy</h1>
-        <div class="date">Last Updated: May 28, 2026</div>
+        <div class="date">Last Updated: December 18, 2026</div>
         
         <p>Your privacy is extremely important to us. This Privacy Policy explains how the <strong>Read Aloud Extension</strong> handles data and information when you use our Chrome extension.</p>
 
@@ -108,22 +108,22 @@
             <li><strong>No Third-Party Sharing:</strong> Since we do not collect any data, no information is shared with or sold to third parties.</li>
         </ul>
 
-        <h2>2. Local Storage Usage</h2>
-        <p>The extension uses Chrome's <code>storage</code> API (<code>chrome.storage.local</code>) solely to store your preferences on your own device. This includes:</p>
+        <h2>2. Storage Usage</h2>
+        <p>The extension uses the browser's <code>storage</code> API only to remember your choices:</p>
         <ul>
-            <li>Your voice playback settings (voice selection, speed, pitch, volume).</li>
-            <li>UI preferences (such as light/dark mode and interface theme).</li>
-            <li>The current reading position of the last document read (so you can resume where you left off).</li>
+            <li><strong>Preferences</strong> (voice, speed, pitch, volume, theme, highlight mode, mini-player) are kept in <code>storage.sync</code>. If you are signed in to your browser with sync turned on, the browser syncs them across your own devices through its account, as it does for other extension settings. The extension never sends them anywhere itself.</li>
+            <li><strong>Reading positions</strong> (the page address and sentence number, so you can resume where you left off, up to the last 200) and the mini-player's position are kept in <code>storage.local</code>, on this device only.</li>
+            <li><strong>Natural voice models</strong> you download are kept in the browser's cache, on this device only.</li>
         </ul>
-        <p>This data never leaves your device and is not synchronized or shared with any external servers.</p>
+        <p>None of this data is sent to the developer or any third party.</p>
 
         <h2>3. Text-to-Speech Processing</h2>
         <p>All Text-to-Speech (TTS) processing is performed locally on your device:</p>
         <ul>
             <li>The extension extracts text from the web page or PDF you are viewing using Chrome's standard APIs (<code>activeTab</code> and <code>scripting</code>).</li>
-            <li>The text is read aloud using Chrome's native Speech Synthesis engine (<code>chrome.tts</code> or <code>window.speechSynthesis</code>).</li>
+            <li>The text is read aloud with the voices your browser provides (<code>window.speechSynthesis</code>). Voices marked <strong>(online)</strong> in the voice list belong to your browser's vendor (for example Google's voices in Chrome): when you choose one, the browser sends the text being spoken to that vendor's speech service, under its privacy policy. Voices without that mark run on your device.</li>
             <li>If you download a ✨ natural voice, the extension fetches that voice model once from Hugging Face (<code>huggingface.co</code>) and then generates speech on your device. Only the model files are requested; your text is never sent.</li>
-            <li>The text content of the pages you read is <strong>never</strong> uploaded, stored, or transmitted to any external servers.</li>
+            <li>The extension itself <strong>never</strong> uploads, stores, or transmits the text of the pages you read to any server. To keep all speech on your device, choose a natural voice or a voice not marked (online).</li>
         </ul>
 
         <h2>4. Third-Party Sites and Services</h2>

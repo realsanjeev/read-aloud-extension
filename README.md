@@ -111,3 +111,4 @@ Restart Firefox and select the Piper voice. With this basic setup the speed slid
 - [Chrome Extension Manifest - Developer Docs](https://developer.chrome.com/docs/extensions/reference/manifest)
 - [Chrome Extension Permission - Developer Docs](https://developer.chrome.com/docs/extensions/reference/permissions-list)
 - [Offscreen API](https://developer.chrome.com/docs/extensions/reference/api/offscreen)
+- [pdf.js - Official Github Repo](https://github.com/mozilla/pdf.js)

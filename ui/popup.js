@@ -1,54 +1,15 @@
 // popup.js - UI Controller for Speak Aloud Extension
-import { getSavedPosition, sitePattern } from './utils.js';
+import { getSavedPosition, sitePattern, pdfViewerUrl } from './utils.js';
 import * as shared from './ui-shared.js';
 import { naturalVoice, isNaturalVoice } from './piper.js';
 
-// --- DOM Elements ---
-const elements = {
-  btnPlay: document.getElementById('btnPlay'),
-  btnPrev: document.getElementById('btnPrev'),
-  btnNext: document.getElementById('btnNext'),
-  btnPrevPara: document.getElementById('btnPrevPara'),
-  btnNextPara: document.getElementById('btnNextPara'),
-  btnSettings: document.getElementById('btnSettings'),
-  btnReload: document.getElementById('btnReload'),
-  btnStartOver: document.getElementById('btnStartOver'),
-  keepReadingItem: document.getElementById('keepReadingItem'),
-  chkKeepReading: document.getElementById('chkKeepReading'),
-  keepReadingSite: document.getElementById('keepReadingSite'),
-  textContent: document.getElementById('textArea'),
-  progressBar: document.getElementById('progressBar'),
-  progressText: document.getElementById('progressText'),
-  btnSpeed: document.getElementById('btnSpeed'),
-  iconPlay: document.getElementById('iconPlay'),
-  iconPause: document.getElementById('iconPause'),
-  resumePrompt: document.getElementById('resumePrompt'),
-  btnCopy: document.getElementById('btnCopy'),
-  btnDownload: document.getElementById('btnDownload'),
-  settingsPanel: document.getElementById('settingsPanel'),
-  btnCloseSettings: document.getElementById('btnCloseSettings'),
-  btnReset: document.getElementById('btnReset'),
-  btnTestVoice: document.getElementById('btnTestVoice'),
-  voiceSelect: document.getElementById('voiceSelect'),
-  voiceError: document.getElementById('voiceError'),
-  rateRange: document.getElementById('rateRange'),
-  rateValue: document.getElementById('rateValue'),
-  pitchRange: document.getElementById('pitchRange'),
-  pitchValue: document.getElementById('pitchValue'),
-  volumeRange: document.getElementById('volumeRange'),
-  volumeValue: document.getElementById('volumeValue'),
-  themeSeg: document.getElementById('themeSeg'),
-  highlightSeg: document.getElementById('highlightSeg'),
-  ratePresets: document.getElementById('ratePresets'),
-  chkAutoScroll: document.getElementById('chkAutoScroll'),
-  chkMiniPlayer: document.getElementById('chkMiniPlayer'),
-};
-
-// --- Global State ---
+const elements = shared.getElements();
 const uiState = shared.createBaseState();
 
 let voices = [];
-let contentReady = false;
+// The popup belongs to the tab it was opened on; updates about other tabs' reading are ignored
+const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+const isWebPage = /^(https?|file):/.test(tab.url || ''); // not the PDF viewer, an extension page
 
 // --- Voice Auto-Selection ---
 function voiceLang(name) {
@@ -67,7 +28,7 @@ async function autoSelectVoice(text, keepMatching = false) {
     const matchingVoice = voices.find(v => v.lang.toLowerCase().startsWith(langCode.toLowerCase()));
     if (matchingVoice) {
       uiState.settings.voiceName = matchingVoice.name;
-      if (elements.voiceSelect) elements.voiceSelect.value = matchingVoice.name;
+      elements.voiceSelect.value = matchingVoice.name;
       await chrome.storage.sync.set({ voiceName: matchingVoice.name }); // background forwards it to the player
     }
   } catch (e) {
@@ -75,26 +36,9 @@ async function autoSelectVoice(text, keepMatching = false) {
   }
 }
 
-// --- Mini-Player Toggle ---
-// The background injects the content script during extraction, so it's already there.
-async function updateMiniPlayer(show) {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (tab?.id) chrome.tabs.sendMessage(tab.id, { type: 'TOGGLE_MINI_PLAYER', visible: show }).catch(() => {});
-}
-
-// --- Helpers ---
-
-function updatePlayButtonState() {
-  const hasContent = uiState.sentences.length > 0;
-  shared.setControlsEnabled(elements, hasContent);
-  if (elements.btnCopy) elements.btnCopy.disabled = !hasContent;
-  if (elements.btnDownload) elements.btnDownload.disabled = !hasContent;
-}
-
-const updateCallbacks = shared.createHandleUpdateUICallbacks(uiState, elements, { updatePlayButtonState });
-
-function handleUpdateUI(state) {
-  shared.handleUpdateUI(uiState, state, updateCallbacks);
+// The background injects the content script during extraction, so it's already there
+function updateMiniPlayer(show) {
+  chrome.tabs.sendMessage(tab.id, { type: 'TOGGLE_MINI_PLAYER', visible: show }).catch(() => {});
 }
 
 // --- Export Functions ---
@@ -125,97 +69,55 @@ function downloadText() {
   if (!text) return;
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
-
-  // Try to get a decent filename from the current tab title
-  chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
-    const title = tab?.title || 'extracted-text';
-    a.download = `${title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.txt`;
-    a.click();
-    // Revoking synchronously can cancel the download in Firefox
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  });
+  a.download = `${(tab.title || 'extracted-text').replace(/[^a-z0-9]/gi, '_').toLowerCase()}.txt`;
+  a.click();
+  // Revoking synchronously can cancel the download in Firefox
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
 
 // --- Initialization ---
-document.addEventListener('DOMContentLoaded', async () => {
-  shared.setControlsEnabled(elements, false);
-  if (elements.btnCopy) elements.btnCopy.disabled = true;
-  if (elements.btnDownload) elements.btnDownload.disabled = true;
+await shared.loadSharedSettings(uiState, elements);
+const hadSavedVoice = !!uiState.settings.voiceName;
+shared.applyTheme(uiState.settings.theme);
+voices = shared.setupVoiceSelection(uiState, elements, (v) => (voices = v));
 
-  await shared.loadSharedSettings(uiState, elements);
-  const hadSavedVoice = !!uiState.settings.voiceName;
-  shared.applyTheme(uiState.settings.theme);
-  
-  // Set up voice selection using UI elements
-  voices = shared.setupVoiceSelection(uiState, { voiceSelect: elements.voiceSelect, voiceError: elements.voiceError }, (v) => {
-    voices = v;
-  });
-
-  if (elements.btnCopy) elements.btnCopy.onclick = copyText;
-  if (elements.btnDownload) elements.btnDownload.onclick = downloadText;
-
-  // Wire up settings panel event listeners
-  shared.wireSettingsListeners(uiState, elements, {
-    onMiniPlayerChange: (checked) => updateMiniPlayer(checked),
-    onHighlightModeChange: () => {
-      shared.renderSentences(uiState, elements.textContent, (index) => shared.sendCommand('JUMP', { index }));
-      shared.highlightCurrentSentence(uiState, elements.textContent);
-    }
-  });
-  
-  shared.wirePlayerControls(uiState, elements, () => {
-    if (!contentReady || uiState.sentences.length === 0) {
-      elements.textContent.classList.add('shake');
-      setTimeout(() => elements.textContent.classList.remove('shake'), 400);
-      return true; // block play
-    }
-    return false;
-  });
-
-  // Seekable progress bar
-  const progressContainer = document.getElementById('progressContainer');
-  if (progressContainer) {
-    progressContainer.addEventListener('click', (e) => {
-      if (uiState.sentences.length === 0) return;
-      const rect = progressContainer.getBoundingClientRect();
-      const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-      const index = Math.round(pct * (uiState.sentences.length - 1));
-      shared.sendCommand('JUMP', { index });
-    });
-  }
-
-  const [currentTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  setupKeepReading(currentTab);
-  const state = (await chrome.runtime.sendMessage({ type: 'GET_STATE' }).catch(() => null))?.state;
-  // The PDF viewer tab's URL differs from the PDF's, so for extension pages the tab id decides
-  const isLoadedHere = state?.sentences?.length > 0 && state.tabId === currentTab.id &&
-    (state.tabUrl === currentTab.url || !/^(https?|file):/.test(currentTab.url || ''));
-
-  if (isLoadedHere) {
-    handleUpdateUI(state);
-    contentReady = true;
-    elements.btnReload.classList.remove('hidden');
-    updatePlayButtonState();
-    if (uiState.settings.miniPlayer) updateMiniPlayer(true);
-  } else {
-    // Clicking the icon on a new page means "read this page", even if another tab is playing
-    loadPage(currentTab, { hadSavedVoice });
-  }
-
-  // The page changed under the loaded text, e.g. it was translated after reading started:
-  // stop, read it again, and carry on from the same sentence.
-  elements.btnReload.onclick = async () => {
-    const index = contentReady ? uiState.currentIndex : 0;
-    await shared.sendCommand('STOP');
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    loadPage(tab, { index, reload: true });
-  };
+elements.btnCopy.onclick = copyText;
+elements.btnDownload.onclick = downloadText;
+shared.wireSettingsListeners(uiState, elements, {
+  onMiniPlayerChange: updateMiniPlayer,
+  onHighlightModeChange: () => shared.rerender(uiState, elements),
 });
+shared.wirePlayerControls(uiState, elements);
+
+// The page changed under the loaded text, e.g. it was translated after reading started:
+// stop, read it again, and carry on from the same sentence.
+elements.btnReload.onclick = async () => {
+  const index = uiState.sentences.length ? uiState.currentIndex : 0;
+  await shared.sendCommand('STOP');
+  loadPage({ index, reload: true });
+};
+
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg.type === 'UPDATE_UI' && msg.state?.tabId === tab.id) shared.handleUpdateUI(uiState, msg.state, elements);
+});
+
+setupKeepReading();
+const state = (await chrome.runtime.sendMessage({ type: 'GET_STATE' }).catch(() => null))?.state;
+// The PDF viewer tab's URL differs from the PDF's, so for extension pages the tab id decides
+if (state?.sentences?.length > 0 && state.tabId === tab.id && (state.tabUrl === tab.url || !isWebPage)) {
+  shared.handleUpdateUI(uiState, state, elements);
+  // Not on the PDF viewer: an extension page can't be read again, and the viewer has its own text
+  elements.btnReload.classList.toggle('hidden', !isWebPage);
+  if (uiState.settings.miniPlayer) updateMiniPlayer(true);
+} else {
+  // Clicking the icon on a new page means "read this page", even if another tab is playing
+  loadPage({ hadSavedVoice });
+}
 
 // Per-site permission lets the background keep reading after this tab navigates.
 // Firefox may close the popup while asking; the grant still applies.
-async function setupKeepReading(tab) {
-  if (!/^https?:/.test(tab?.url || '')) return;
+async function setupKeepReading() {
+  if (!/^https?:/.test(tab.url || '')) return;
   const origins = [sitePattern(tab.url)];
   elements.keepReadingSite.textContent = new URL(tab.url).hostname;
   elements.chkKeepReading.checked = await chrome.permissions.contains({ origins });
@@ -227,37 +129,27 @@ async function setupKeepReading(tab) {
 }
 
 /** index: where to start; the page's saved position when omitted. */
-async function loadPage(tab, { hadSavedVoice, index, reload = false }) {
-  contentReady = false;
+async function loadPage({ hadSavedVoice, index, reload = false }) {
   elements.btnReload.classList.add('hidden');
   uiState.sentences = []; // the text area is cleared below: redraw whatever text comes back
-  elements.textContent.innerHTML = '<div class="loading-state"><div class="spinner"></div><p>Extracting content…</p></div>';
+  shared.setControlsEnabled(elements, false);
+  elements.textArea.innerHTML = '<div class="loading-state"><div class="spinner"></div><p>Extracting content…</p></div>';
   const res = await chrome.runtime.sendMessage({ type: 'EXTRACT_TAB', tab: { id: tab.id, url: tab.url } })
     .catch(e => ({ error: e.message }));
 
   if (res?.pdf) {
-    elements.textContent.innerHTML = '<p class="placeholder-text">Opened in the PDF reader.</p>';
+    elements.textArea.innerHTML = '<p class="placeholder-text">Opened in the PDF reader.</p>';
     return;
   }
-  if (res?.error) return showError(res, tab);
+  if (res?.error) return showError(res);
 
   const text = res?.text;
   if (!text) {
-    elements.textContent.innerHTML = `
-      <div class="error-state" style="opacity: 0.8; padding-top: 60px;">
-        <svg viewBox="0 0 24 24" width="48" height="48" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-secondary); margin-bottom: 8px;">
-          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-          <polyline points="14 2 14 8 20 8"></polyline>
-          <line x1="9" y1="15" x2="15" y2="15"></line>
-        </svg>
-        <p style="font-size: 1rem; color: var(--text-secondary); font-style: italic;">No readable text found on this page.</p>
-      </div>`;
+    elements.textArea.innerHTML = '<p class="placeholder-text">No readable text found on this page.</p>';
     return;
   }
 
-  contentReady = true;
   elements.btnReload.classList.remove('hidden');
-  updatePlayButtonState();
   // A reloaded page may be in another language now (translated): switch voice only if needed
   if (reload || !hadSavedVoice) await autoSelectVoice(text, reload);
   const resumed = index === undefined;
@@ -267,8 +159,8 @@ async function loadPage(tab, { hadSavedVoice, index, reload = false }) {
   if (uiState.settings.miniPlayer) updateMiniPlayer(true);
 }
 
-function showError({ error, restricted: isRestricted, pdfFallback }, tab) {
-  elements.textContent.innerHTML = `
+function showError({ error, restricted: isRestricted, pdfFallback }) {
+  elements.textArea.innerHTML = `
       <div class="error-state">
         <svg class="error-icon" viewBox="0 0 24 24" width="36" height="36" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="10"></circle>
@@ -276,29 +168,17 @@ function showError({ error, restricted: isRestricted, pdfFallback }, tab) {
           <line x1="12" y1="16" x2="12.01" y2="16"></line>
         </svg>
         <p><span class="error-title"></span><br><small class="error-detail"></small></p>
-        <button id="open-pdf-btn" class="retry-btn">Open in PDF reader</button>
-        <button id="retry-extract-btn" class="retry-btn">Try Again</button>
+        <button class="retry-btn">Open in PDF reader</button>
+        <button class="retry-btn">Try Again</button>
       </div>`;
-  elements.textContent.querySelector('.error-title').textContent = isRestricted ? 'Cannot read this page.' : 'Could not extract content.';
-  elements.textContent.querySelector('.error-detail').textContent = error || 'Extraction failed';
-  document.getElementById('open-pdf-btn').hidden = !pdfFallback;
-  document.getElementById('retry-extract-btn').hidden = isRestricted;
-  document.getElementById('retry-extract-btn').addEventListener('click', () => location.reload());
-  document.getElementById('open-pdf-btn').addEventListener('click', () => {
-    chrome.tabs.create({ url: chrome.runtime.getURL('ui/pdf-viewer.html') + '?url=' + encodeURIComponent(tab.url) });
-  });
+  elements.textArea.querySelector('.error-title').textContent = isRestricted ? 'Cannot read this page.' : 'Could not extract content.';
+  elements.textArea.querySelector('.error-detail').textContent = error || 'Extraction failed';
+  const [openPdf, retry] = elements.textArea.querySelectorAll('button');
+  openPdf.hidden = !pdfFallback;
+  retry.hidden = isRestricted;
+  openPdf.onclick = () => chrome.tabs.create({ url: pdfViewerUrl(tab.url) });
+  retry.onclick = () => location.reload();
 }
-
-// --- Communication ---
-
-chrome.runtime.onMessage.addListener((msg) => {
-  if (msg.type === 'UPDATE_UI') {
-    handleUpdateUI(msg.state);
-  }
-  return false;
-});
-
-// --- Resume Position ---
 
 function showResumedNotice() {
   const hide = () => elements.resumePrompt.classList.add('hidden');

@@ -1,65 +1,24 @@
+/* Light / dark: light-dark() follows color-scheme, which data-theme (set by theme-init.js) pins */
 :root {
+  color-scheme: light dark;
   --primary-gradient: linear-gradient(135deg, #10b981 0%, #0891b2 100%);
   --primary-color: #10b981;
-  --bg-color: #ffffff;
-  --bg-secondary: #f8fafc;
-  --text-main: #0f172a;
-  --text-secondary: #64748b;
-  --border-color: #e2e8f0;
-  --highlight-bg: rgba(16, 185, 129, 0.15);
-  --highlight-text: #059669;
-  --glass-bg: rgba(255, 255, 255, 0.7);
-  --glass-border: rgba(255, 255, 255, 0.3);
+  --bg-color: light-dark(#ffffff, #0f172a);
+  --bg-secondary: light-dark(#f8fafc, #1e293b);
+  --text-main: light-dark(#0f172a, #f1f5f9);
+  --text-secondary: light-dark(#64748b, #94a3b8);
+  --border-color: light-dark(#e2e8f0, #334155);
+  --highlight-bg: light-dark(rgba(16, 185, 129, 0.15), rgba(16, 185, 129, 0.22));
+  --highlight-text: light-dark(#059669, #a7f3d0);
+  --glass-bg: light-dark(rgba(255, 255, 255, 0.7), rgba(15, 23, 42, 0.7));
+  --glass-border: light-dark(rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.1));
   --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
   --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
   --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root[data-theme="auto"] {
-    --bg-color: #0f172a;
-    --bg-secondary: #1e293b;
-    --text-main: #f1f5f9;
-    --text-secondary: #94a3b8;
-    --border-color: #334155;
-    --glass-bg: rgba(15, 23, 42, 0.7);
-    --glass-border: rgba(255, 255, 255, 0.1);
-  }
-}
-
-:root[data-theme="dark"] {
-  --bg-color: #0f172a;
-  --bg-secondary: #1e293b;
-  --text-main: #f1f5f9;
-  --text-secondary: #94a3b8;
-  --border-color: #334155;
-  --glass-bg: rgba(15, 23, 42, 0.7);
-  --glass-border: rgba(255, 255, 255, 0.1);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root[data-theme="light"] {
-    --bg-color: #ffffff;
-    --bg-secondary: #f8fafc;
-    --text-main: #0f172a;
-    --text-secondary: #64748b;
-    --border-color: #e2e8f0;
-    --glass-bg: rgba(255, 255, 255, 0.7);
-    --glass-border: rgba(255, 255, 255, 0.3);
-  }
-}
-
-@media (prefers-color-scheme: light) {
-  :root[data-theme="light"] {
-    --bg-color: #ffffff;
-    --bg-secondary: #f8fafc;
-    --text-main: #0f172a;
-    --text-secondary: #64748b;
-    --border-color: #e2e8f0;
-    --glass-bg: rgba(255, 255, 255, 0.7);
-    --glass-border: rgba(255, 255, 255, 0.3);
-  }
-}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 
 * {
   box-sizing: border-box;
@@ -81,6 +40,7 @@ body {
   flex-direction: column;
   height: 100%;
   position: relative;
+  overflow: hidden; /* the closed settings sheet sits below, off-screen */
   background: radial-gradient(circle at top right, rgba(16, 185, 129, 0.05), transparent),
               radial-gradient(circle at bottom left, rgba(8, 145, 178, 0.05), transparent);
 }
@@ -136,9 +96,9 @@ body {
 }
 
 .icon-btn.success {
-  color: #10b981 !important;
-  border-color: #10b981 !important;
-  background: rgba(16, 185, 129, 0.1) !important;
+  color: #10b981;
+  border-color: #10b981;
+  background: rgba(16, 185, 129, 0.1);
 }
 
 .icon-btn[disabled] {
@@ -195,9 +155,8 @@ body {
   color: var(--text-main);
   scrollbar-width: thin;
   scrollbar-color: var(--border-color) transparent;
+  mask-image: linear-gradient(transparent, #000 16px, #000 calc(100% - 16px), transparent);
 }
-
-
 
 .text-content span {
   transition: background-color 0.2s ease, opacity 0.2s ease;
@@ -216,7 +175,8 @@ body {
 .highlight {
   background-color: var(--highlight-bg) !important;
   color: var(--highlight-text);
-  box-shadow: 0 0 0 2px var(--highlight-bg);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 
 .word-highlight {
@@ -225,23 +185,12 @@ body {
   border-radius: 3px;
 }
 
-/* Shake animation for feedback */
-@keyframes shake {
-  0%, 100% { transform: translateX(0); }
-  25% { transform: translateX(-4px); }
-  75% { transform: translateX(4px); }
-}
-
-.shake {
-  animation: shake 0.3s ease-in-out;
-}
-
 /* Player Controls */
 .player-controls {
   background: var(--glass-bg);
   backdrop-filter: blur(16px);
   border-top: 1px solid var(--glass-border);
-  padding: 16px 20px 18px;
+  padding: 16px 20px 10px;
   z-index: 100;
   border-top-left-radius: 24px;
   border-top-right-radius: 24px;
@@ -250,12 +199,12 @@ body {
 
 .progress-container {
   width: 100%;
-  height: 6px;
-  background-color: var(--bg-secondary);
+  height: 18px;
+  padding: 6px 0; /* taller click target; the track is the 6px content box */
+  margin: -6px 0 2px;
+  background-color: var(--border-color);
+  background-clip: content-box;
   border-radius: 100px;
-  margin-bottom: 8px;
-  overflow: hidden;
-  border: 1px solid var(--border-color);
   cursor: pointer;
 }
 
@@ -288,6 +237,17 @@ body {
 .control-btn:hover:not(:disabled) {
   color: var(--primary-color);
   transform: scale(1.1);
+}
+
+.control-btn.sm {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+}
+
+.control-btn.sm:hover:not(:disabled) {
+  background: var(--bg-secondary);
+  transform: none;
 }
 
 .control-btn:disabled {
@@ -341,7 +301,7 @@ body {
 
 
 
-.settings-panel.hidden {
+.settings-panel.closed {
   transform: translateY(100%);
   visibility: hidden;
   pointer-events: none;
@@ -379,6 +339,34 @@ body {
   opacity: 0.7;
 }
 
+.footer-bottom {
+  margin-top: 12px;
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+}
+
+.report-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #ffffff;
+  text-decoration: none;
+  font-size: 0.8rem;
+  font-weight: 500;
+  opacity: 0.7;
+  transition: all 0.2s ease;
+  background: rgba(0, 0, 0, 0.4);
+  padding: 4px 12px;
+  border-radius: 100px;
+}
+
+.report-link:hover {
+  opacity: 1;
+  background: rgba(0, 0, 0, 0.2);
+  transform: translateY(-1px);
+}
+
 .hidden {
   display: none !important;
 }
@@ -398,14 +386,7 @@ body {
 }
 
 .pdf-reader-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   padding: 12px 20px;
-  background: var(--glass-bg);
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--glass-border);
-  z-index: 100;
 }
 
 .pdf-reader-header .logo {
@@ -423,14 +404,8 @@ body {
 }
 
 .pdf-player-controls {
-  background: var(--glass-bg);
-  backdrop-filter: blur(16px);
-  border-top: 1px solid var(--glass-border);
-  padding: 16px 20px;
-  z-index: 100;
   border-top-left-radius: 20px;
   border-top-right-radius: 20px;
-  box-shadow: 0 -10px 25px -5px rgba(0, 0, 0, 0.05);
 }
 
 .pdf-player-controls .control-buttons {
@@ -443,8 +418,8 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pdf-player-controls .control-btn.lg {
-    transition: none;
+  *, *::before, *::after {
+    transition-duration: 0s !important;
   }
 }
 
@@ -464,7 +439,6 @@ body {
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   cursor: pointer;
   box-shadow: var(--shadow-md);
-  border-color: var(--primary-color);
 }
 
 .pdf-drop-zone:hover, .pdf-drop-zone.dragover {
@@ -519,9 +493,8 @@ body {
   font-size: 0.95rem;
   font-weight: 600;
   padding: 0 28px;
-  width: auto !important;
-  height: 44px !important;
-  border-radius: 100px !important;
+  height: 44px;
+  border-radius: 100px;
   border: none;
   cursor: pointer;
   background: var(--primary-gradient);
@@ -535,9 +508,7 @@ body {
   box-shadow: 0 12px 20px -4px rgba(16, 185, 129, 0.5);
 }
 
-/* === UX Fixes === */
-
-/* Loading State (Issue #2) */
+/* Loading state */
 @keyframes spin {
   to { transform: rotate(360deg); }
 }
@@ -564,7 +535,7 @@ body {
   animation: spin 0.7s linear infinite;
 }
 
-/* Error State (Issue #3) */
+/* Error state */
 .error-state {
   display: flex;
   flex-direction: column;
@@ -604,11 +575,11 @@ body {
   transform: translateY(-1px);
 }
 
-/* Copy error state (Issue #6) */
+/* Copy failed */
 .icon-btn.copy-error {
-  color: #ef4444 !important;
-  border-color: #ef4444 !important;
-  background: rgba(239, 68, 68, 0.1) !important;
+  color: #ef4444;
+  border-color: #ef4444;
+  background: rgba(239, 68, 68, 0.1);
 }
 
 
@@ -617,7 +588,7 @@ body {
   margin-top: -1px;
 }
 
-/* Keyboard shortcuts grid (Issue #8) */
+/* Keyboard shortcuts (options page) */
 .shortcuts-grid {
   display: flex;
   flex-direction: column;
@@ -998,7 +969,7 @@ input.switch:checked::before {
   color: var(--primary-color);
 }
 
-/* Settings footer links (popup) */
+/* Footer credit links */
 .credits {
   display: flex;
   gap: 6px;

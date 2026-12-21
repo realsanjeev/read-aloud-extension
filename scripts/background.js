@@ -1,7 +1,7 @@
 // background.js - Orchestrator: page extraction, settings, and routing commands to the TTS player.
 // Chrome: the player is an offscreen document. Firefox: an iframe in this background page.
 // Both are reached with chrome.runtime.sendMessage, flagged _forwarded.
-import { sitePattern, getSavedPosition } from '../ui/utils.js';
+import { DEFAULTS, sitePattern, getSavedPosition, pdfViewerUrl } from '../ui/utils.js';
 
 const PLAYER_URL = chrome.runtime.getURL('ui/offscreen.html');
 const isFirefox = !chrome.offscreen;
@@ -11,6 +11,8 @@ const PLAYER_COMMANDS = new Set([
     'PAUSE', 'STOP', 'TOGGLE_PLAY', 'NEXT', 'PREV', 'NEXT_PARA', 'PREV_PARA', 'JUMP', 'TEST', 'GET_STATE', 'DOWNLOAD_VOICE'
 ]);
 const PLAYER_SETTINGS = ['voiceName', 'rate', 'pitch', 'volume', 'highlightMode'];
+// The player's settings, defaults filled in for keys never saved
+const playerSettings = () => chrome.storage.sync.get(Object.fromEntries(PLAYER_SETTINGS.map(k => [k, DEFAULTS[k]])));
 
 const STORE_URL = /^https?:\/\/(chromewebstore\.google\.com|chrome\.google\.com\/webstore|addons\.mozilla\.org|microsoftedge\.microsoft\.com\/addons)(\/|$)/i;
 const isRestrictedUrl = (url) => !url || !/^(https?|file):/i.test(url) || STORE_URL.test(url);
@@ -32,7 +34,7 @@ async function hasPlayer() {
  * Firefox unloaded the background page) is re-loaded from the session, paused at the last index.
  * The in-flight promise covers the existence check, so concurrent callers can't create two.
  */
-function ensurePlayer() {
+function ensurePlayer(restore = true) {
     return (playerCreating ??= (async () => {
         if (await hasPlayer()) return;
         if (isFirefox) {
@@ -52,7 +54,7 @@ function ensurePlayer() {
             });
         }
         const { session, sessionIndex = 0 } = await chrome.storage.session.get(['session', 'sessionIndex']);
-        if (session) await toPlayer({ type: 'INIT', ...session, index: sessionIndex, settings: await chrome.storage.sync.get(PLAYER_SETTINGS) });
+        if (restore && session) await toPlayer({ type: 'INIT', ...session, index: sessionIndex, settings: await playerSettings() });
     })().finally(() => {
         playerCreating = null;
     }));
@@ -67,12 +69,23 @@ async function sendPlayerCommand(msg) {
     return toPlayer(msg);
 }
 
-async function startReading({ text, index = 0, tabId = null, tabUrl = null, autoPlay = false }) {
+async function startReading({ text, index = 0, tabId = null, tabUrl = null, autoPlay = false, loading = false }) {
     const { session: prev } = await chrome.storage.session.get('session');
     if (prev?.tabId && prev.tabId !== tabId) chrome.tabs.sendMessage(prev.tabId, { type: 'TOGGLE_MINI_PLAYER', visible: false }).catch(() => {});
     // Kept so a fresh player can pick up where this one left off
-    await chrome.storage.session.set({ session: { text, tabId, tabUrl }, sessionIndex: index }).catch(() => {});
-    return sendPlayerCommand({ type: 'INIT', text, index, tabId, tabUrl, autoPlay, settings: await chrome.storage.sync.get(PLAYER_SETTINGS) });
+    await chrome.storage.session.set({ session: { text, tabId, tabUrl, loading }, sessionIndex: index }).catch(() => {});
+    await ensurePlayer(false); // a new player gets this text, not the saved session first
+    return toPlayer({ type: 'INIT', text, index, tabId, tabUrl, autoPlay, loading, settings: await playerSettings() });
+}
+
+/** More of the text being read (a PDF still being extracted), also kept in the session for a fresh player. */
+async function appendText({ text, tabId, loading }) {
+    const { session } = await chrome.storage.session.get('session');
+    if (session?.tabId !== tabId) return; // another tab is being read now
+    await chrome.storage.session.set({ session: { ...session, text: text ? `${session.text}\n${text}` : session.text, loading } }).catch(() => {});
+    // Without a player (Chrome closed it), a new one loads the session, this text included
+    if (await hasPlayer()) return toPlayer({ type: 'APPEND', text, tabId, loading });
+    return ensurePlayer();
 }
 
 async function stopIfReading(tabId) {
@@ -84,6 +97,8 @@ async function stopIfReading(tabId) {
 
 function onPlayerUpdate(state) {
     if (state.wordBoundary) return; // word ticks only matter to the popup / PDF viewer
+    // Here, not in the UI pages: the download continues after the popup closes
+    if (state.voiceReady) chrome.storage.sync.set({ voiceName: state.voiceReadyName });
     const active = state.totalSentences > 0 && (state.isPlaying || state.isPaused);
     chrome.action.setBadgeText({ text: active ? `${Math.round(((state.currentIndex + 1) / state.totalSentences) * 100)}%` : '' });
     if (active) chrome.storage.session.set({ sessionIndex: state.currentIndex });
@@ -96,7 +111,7 @@ function onPlayerUpdate(state) {
 
 chrome.storage.onChanged.addListener(async (changes, area) => {
     if (area !== 'sync') return;
-    const settings = Object.fromEntries(PLAYER_SETTINGS.filter(k => k in changes).map(k => [k, changes[k].newValue]));
+    const settings = Object.fromEntries(PLAYER_SETTINGS.filter(k => changes[k]?.newValue !== undefined).map(k => [k, changes[k].newValue]));
     if (Object.keys(settings).length && await hasPlayer()) {
         toPlayer({ type: 'UPDATE_SETTINGS', settings }).catch(() => {});
     }
@@ -105,7 +120,7 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
 // --- Extraction ---
 
 function openPdfViewer(url) {
-    chrome.tabs.create({ url: chrome.runtime.getURL('ui/pdf-viewer.html') + '?url=' + encodeURIComponent(url) });
+    chrome.tabs.create({ url: pdfViewerUrl(url) });
     return { pdf: true };
 }
 
@@ -142,9 +157,10 @@ async function extractText(tab) {
 }
 
 // Context menu / keyboard shortcut: read a tab from the start without the popup
-async function readTab(tab, index = 0) {
-    const { text } = await extractText(tab);
-    if (!text) return;
+// selection: text the context menu already gave us (needed in PDFs, where the page can't be scripted)
+async function readTab(tab, index = 0, selection = '') {
+    const text = selection.trim() || (await extractText(tab)).text;
+    if (!text) throw new Error('No readable text on this page');
     await startReading({ text, index, tabId: tab.id, tabUrl: tab.url, autoPlay: true });
     const { miniPlayer } = await chrome.storage.sync.get('miniPlayer');
     if (miniPlayer !== false) {
@@ -159,6 +175,7 @@ async function readTab(tab, index = 0) {
 // In memory: checked and cleared synchronously, so the two paths below can't both continue.
 // The background stays alive for the few seconds a page load takes.
 let continueTabId = null;
+let leftPageSaved = Promise.resolve(); // the STOP below, which saves the left page's position
 
 async function onPageLeft(tabId) {
     const { session } = await chrome.storage.session.get('session');
@@ -166,7 +183,7 @@ async function onPageLeft(tabId) {
     const { state } = (await hasPlayer() && await toPlayer({ type: 'GET_STATE' })) || {};
     if (!((state?.isPlaying && !state.isPaused) || state?.finished)) return stopIfReading(tabId);
     continueTabId = tabId;
-    toPlayer({ type: 'STOP' }).catch(() => {}); // saves the old page's position
+    leftPageSaved = toPlayer({ type: 'STOP' }).catch(() => {}); // saves the old page's position
     // A fast page may have finished loading before we got here
     const tab = await chrome.tabs.get(tabId).catch(() => null);
     if (tab?.status === 'complete') continueReading(tab);
@@ -182,6 +199,7 @@ async function continueReading(tab) {
     // Only with the per-site permission from the popup (tab.url is hidden without access)
     if (!/^https?:/.test(tab.url || '')) return stopIfReading(tab.id);
     if (!(await chrome.permissions.contains({ origins: [sitePattern(tab.url)] }))) return stopIfReading(tab.id);
+    await leftPageSaved; // a reload reads the position the STOP saves
     const index = (await getSavedPosition(tab.url))?.index || 0;
     await readTab(tab, index).catch(() => stopIfReading(tab.id));
 }
@@ -199,7 +217,8 @@ async function prunePositions() {
 
 // --- Events ---
 
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener(async () => {
+    await chrome.contextMenus.removeAll(); // an update re-runs this, and the item persists
     chrome.contextMenus.create({
         id: 'read-aloud',
         title: 'Read Aloud',
@@ -210,7 +229,7 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.runtime.onStartup.addListener(prunePositions);
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-    if (info.menuItemId === 'read-aloud') readTab(tab).catch(e => console.warn('Context menu Read Aloud failed:', e.message));
+    if (info.menuItemId === 'read-aloud') readTab(tab, 0, info.selectionText || '').catch(e => console.warn('Context menu Read Aloud failed:', e.message));
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -230,6 +249,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             break;
         case 'INIT':
             reply = startReading(msg);
+            break;
+        case 'APPEND':
+            reply = appendText(msg);
             break;
         default:
             if (!PLAYER_COMMANDS.has(msg.type)) return;

@@ -7,17 +7,8 @@ const CAPTION = /^(Table|Figure|Fig\.|Algorithm)\s*\d/;
 const sizeOf = (item) => Math.hypot(item.transform[2], item.transform[3]);
 const letters = (s) => (s.match(/\p{L}/gu) || []).length;
 
-/** The font size most of the document's characters use. */
-function bodySize(pages) {
-  const chars = new Map();
-  for (const { items } of pages) {
-    for (const it of items) {
-      const size = Math.round(sizeOf(it) * 2) / 2;
-      chars.set(size, (chars.get(size) || 0) + it.str.length);
-    }
-  }
-  return [...chars].sort((a, b) => b[1] - a[1])[0]?.[0] || 10;
-}
+/** The font size most of the document's characters use, from counts by size. */
+const bodySize = (chars) => [...chars].sort((a, b) => b[1] - a[1])[0]?.[0] || 10;
 
 /**
  * pdf.js items arrive in the order the PDF draws them, which for most PDFs is reading order
@@ -29,7 +20,7 @@ function pageLines(items, minSize) {
   let last = null;
   for (const it of items) {
     const [a, b, c, d, x, y] = it.transform;
-    if (b || c) continue;                    // rotated: arXiv side stamp, axis labels
+    if (b) continue;                         // rotated: arXiv side stamp, axis labels (c alone is the shear of synthetic italics)
     const size = Math.hypot(c, d);
     if (!it.str) {
       if (it.hasEOL) line = null;
@@ -57,15 +48,8 @@ function pageLines(items, minSize) {
   return lines.filter(l => l.text && l.size >= minSize);
 }
 
-/** Text that sits in the top or bottom margin of several pages: running headers, footers, page numbers. */
-function marginRepeats(pages) {
-  const seen = new Map();
-  for (const { height, lines } of pages) {
-    const keys = new Set(lines.filter(l => l.y > height * 0.92 || l.y < height * 0.08).map(l => l.text.replace(/\d+/g, '#')));
-    for (const k of keys) seen.set(k, (seen.get(k) || 0) + 1);
-  }
-  return new Set([...seen].filter(([, n]) => n >= 3).map(([k]) => k));
-}
+const inMargin = (line, height) => line.y > height * 0.92 || line.y < height * 0.08;
+const marginKey = (line) => line.text.replace(/\d+/g, '#');
 
 const BROKEN = '\u0000'; // marks a hyphen at a line end until the whole text is known
 
@@ -75,28 +59,36 @@ function join(text, next) {
   return `${text} ${next}`;
 }
 
-/** "algorithmi-|cally" -> "algorithmically", but "open-|source" stays when "open-source" appears elsewhere. */
-function unhyphenate(text) {
-  const plain = text.replaceAll(`-${BROKEN}`, ' '); // the broken words themselves don't count
+/**
+ * "algorithmi-|cally" -> "algorithmically", but "open-|source" stays when "open-source" appears
+ * in `context`: all the text known so far.
+ */
+function unhyphenate(text, context) {
+  const plain = context.replaceAll(`-${BROKEN}`, ' '); // the broken words themselves don't count
   return text.replace(new RegExp(`(\\p{L}+)-${BROKEN}(\\p{L}+)`, 'gu'), (_, a, b) =>
     plain.includes(`${a}-${b}`) ? `${a}-${b}` : a + b);
 }
 
 /**
- * @param {{height: number, items: object[]}[]} pages  pdf.js getTextContent() items per page
- * @returns {string} paragraphs separated by "\n"
+ * Converts a PDF batch by batch, so reading can start before the whole document is processed.
+ * push(pages) returns the paragraphs that are finished, "\n"-separated ('' if none yet);
+ * end() returns the rest. Pages are pdf.js getTextContent() items: {height, items}.
+ * A page is converted once `lookahead` later pages are known: a running header is only
+ * recognized by repeating, and the first pages need the ones after them for that.
  */
-export function pdfPagesToText(pages) {
-  const minSize = bodySize(pages) * 0.8;
-  const withLines = pages.map(p => ({ height: p.height, lines: pageLines(p.items, minSize) }));
-  const repeats = marginRepeats(withLines);
+export function createPdfTextStream({ lookahead = 2 } = {}) {
+  const chars = new Map();   // font size -> characters set in it, for the body text size
+  const margins = new Map(); // marginKey -> pages it's on: 3 or more is a running header or footer
+  const waiting = [];        // pages with their lines, not converted yet
+  let paragraphs = [];       // not handed out yet: the last one may continue on the next page
+  let prev = null;           // the line before, across batches
+  let pageNo = 0;
+  let given = '';            // text handed out so far, for unhyphenate()
 
-  const paragraphs = [];
-  let prev = null;
-  withLines.forEach(({ height, lines }, page) => {
+  function convert({ height, lines }) {
+    const page = pageNo++;
     for (const line of lines) {
-      const inMargin = line.y > height * 0.92 || line.y < height * 0.08;
-      if (inMargin && repeats.has(line.text.replace(/\d+/g, '#'))) continue;
+      if (inMargin(line, height) && margins.get(marginKey(line)) >= 3) continue;
       // Equations, table rows, page numbers: mostly digits and symbols
       if (letters(line.text) < Math.max(2, line.text.replace(/\s/g, '').length * 0.4)) continue;
 
@@ -110,7 +102,7 @@ export function pdfPagesToText(pages) {
             (line.x - prev.x > line.size * 0.6 && TERMINAL.test(prev.text)) || // indented first line, not a hanging indent
             (TERMINAL.test(prev.text) && prev.right - prev.x < (line.right - line.x) * 0.85); // short last line
           if (!newParagraph) target = paragraphs.length - 1;
-        } else if (/^\p{Ll}/u.test(line.text)) {
+        } else if (/^\p{Ll}/u.test(line.text) && paragraphs.length) {
           // Next column or page, mid-sentence: carry on, past a caption placed in between
           let i = paragraphs.length - 1;
           while (i > 0 && CAPTION.test(paragraphs[i])) i--;
@@ -121,6 +113,40 @@ export function pdfPagesToText(pages) {
       else paragraphs[target] = join(paragraphs[target], line.text);
       prev = { ...line, page };
     }
-  });
-  return unhyphenate(paragraphs.join('\n'));
+  }
+
+  /** The finished paragraphs: all but the last one and the captions after it, which later lines may still continue. */
+  function take(all) {
+    let keep = all ? paragraphs.length : paragraphs.length - 1;
+    while (!all && keep > 0 && CAPTION.test(paragraphs[keep])) keep--;
+    if (keep <= 0) return '';
+    const out = paragraphs.slice(0, keep).join('\n');
+    const text = unhyphenate(out, `${given}\n${paragraphs.join('\n')}`);
+    given += `\n${out}`;
+    paragraphs = paragraphs.slice(keep);
+    return text;
+  }
+
+  return {
+    push(pages) {
+      for (const { items } of pages) {
+        for (const it of items) {
+          const size = Math.round(sizeOf(it) * 2) / 2;
+          chars.set(size, (chars.get(size) || 0) + it.str.length);
+        }
+      }
+      const minSize = bodySize(chars) * 0.8;
+      for (const { height, items } of pages) {
+        const lines = pageLines(items, minSize);
+        for (const k of new Set(lines.filter(l => inMargin(l, height)).map(marginKey))) margins.set(k, (margins.get(k) || 0) + 1);
+        waiting.push({ height, lines });
+      }
+      while (waiting.length > lookahead) convert(waiting.shift());
+      return take(false);
+    },
+    end() {
+      while (waiting.length) convert(waiting.shift());
+      return take(true);
+    },
+  };
 }
