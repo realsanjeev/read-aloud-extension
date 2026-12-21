@@ -23,7 +23,8 @@ function showMessage(title, detail = '') {
 }
 
 function showLoading(text) {
-  elements.textArea.innerHTML = `<div class="loading-state"><div class="spinner"></div><p>${text}</p></div>`;
+  elements.textArea.innerHTML = '<div class="loading-state"><div class="spinner"></div><p></p></div>';
+  elements.textArea.querySelector('p').textContent = text;
   elements.textArea.classList.remove('hidden');
   elements.dropZone.classList.add('hidden');
 }
