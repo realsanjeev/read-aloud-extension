@@ -1,6 +1,12 @@
 // Run: node tests/pdf-text.test.mjs — checks PDF text reconstruction in ui/pdf-text.js.
 import assert from 'node:assert/strict';
-import { pdfPagesToText, createPdfTextStream } from '../ui/pdf-text.js';
+import { createPdfTextStream } from '../ui/pdf-text.js';
+
+// The whole document in one batch
+function pdfPagesToText(pages) {
+  const stream = createPdfTextStream();
+  return [stream.push(pages), stream.end()].filter(Boolean).join('\n');
+}
 
 // One pdf.js text item: a line of text at (x, y), 10pt unless given
 const at = (str, x, y, size = 10, rotated = false) => ({

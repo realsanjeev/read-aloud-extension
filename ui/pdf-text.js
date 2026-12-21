@@ -150,13 +150,3 @@ export function createPdfTextStream({ lookahead = 2 } = {}) {
     },
   };
 }
-
-/**
- * The whole document at once.
- * @param {{height: number, items: object[]}[]} pages  pdf.js getTextContent() items per page
- * @returns {string} paragraphs separated by "\n"
- */
-export function pdfPagesToText(pages) {
-  const stream = createPdfTextStream();
-  return [stream.push(pages), stream.end()].filter(Boolean).join('\n');
-}

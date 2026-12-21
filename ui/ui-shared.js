@@ -47,7 +47,7 @@ function markSegment(group, value) {
 }
 
 /** Show uiState.settings in every settings control the page has. */
-export function syncControls(uiState, elements) {
+function syncControls(uiState, elements) {
   const s = uiState.settings;
   for (const key of ['rate', 'pitch', 'volume']) {
     const range = elements[`${key}Range`];
@@ -387,7 +387,7 @@ function highlightWord(uiState, textContent, boundary) {
   // Words and the whitespace between them: the loop below counts characters through all of them.
   if (!sentenceEl.firstElementChild) {
     const words = sentenceEl.textContent.slice(0, -1).split(/(\s+)/); // minus the space between sentences
-    sentenceEl.replaceChildren(...words.map(w => Object.assign(document.createElement('span'), { textContent: w, className: 'word' })), ' ');
+    sentenceEl.replaceChildren(...words.map(w => Object.assign(document.createElement('span'), { textContent: w })), ' ');
   }
   let charCount = 0;
   for (const wspan of sentenceEl.children) {
