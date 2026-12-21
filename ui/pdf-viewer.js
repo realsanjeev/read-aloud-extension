@@ -143,8 +143,9 @@ if (!pdfUrl) {
 
 async function extractPdfText(source) {
   const param = (source instanceof Uint8Array) ? { data: source } : { url: source };
-  const pdf = await pdfjsLib.getDocument({ ...param, isEvalSupported: false }).promise;
+  const task = pdfjsLib.getDocument({ ...param, isEvalSupported: false });
   try {
+    const pdf = await task.promise;
     // All pages requested at once: the pdf.js worker pipelines them instead of one round trip each
     const pages = await Promise.all(Array.from({ length: pdf.numPages }, async (_, i) => {
       const page = await pdf.getPage(i + 1);
@@ -152,6 +153,6 @@ async function extractPdfText(source) {
     }));
     return pdfPagesToText(pages);
   } finally {
-    pdf.destroy(); // only the text is kept: free the parsed document and its worker
+    task.destroy(); // only the text is kept: free the parsed document and its worker
   }
 }

@@ -147,8 +147,9 @@ async function extractText(tab) {
 }
 
 // Context menu / keyboard shortcut: read a tab from the start without the popup
-async function readTab(tab, index = 0) {
-    const { text } = await extractText(tab);
+// selection: text the context menu already gave us (needed in PDFs, where the page can't be scripted)
+async function readTab(tab, index = 0, selection = '') {
+    const text = selection.trim() || (await extractText(tab)).text;
     if (!text) throw new Error('No readable text on this page');
     await startReading({ text, index, tabId: tab.id, tabUrl: tab.url, autoPlay: true });
     const { miniPlayer } = await chrome.storage.sync.get('miniPlayer');
@@ -218,7 +219,7 @@ chrome.runtime.onInstalled.addListener(async () => {
 chrome.runtime.onStartup.addListener(prunePositions);
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-    if (info.menuItemId === 'read-aloud') readTab(tab).catch(e => console.warn('Context menu Read Aloud failed:', e.message));
+    if (info.menuItemId === 'read-aloud') readTab(tab, 0, info.selectionText || '').catch(e => console.warn('Context menu Read Aloud failed:', e.message));
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
