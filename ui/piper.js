@@ -105,7 +105,8 @@ export function recommendedVoice(lang = navigator.language) {
 /** Ids of the voices whose model is in the cache. */
 export async function downloadedVoiceIds() {
     const keys = await (await caches.open(CACHE)).keys();
-    return new Set(keys.map(r => r.url).filter(u => u.endsWith('.onnx')).map(u => u.split('/').pop().slice(0, -5)));
+    // decode: request URLs are stored percent-encoded ('pt_PT-tug%C3%A3o-medium')
+    return new Set(keys.map(r => r.url).filter(u => u.endsWith('.onnx')).map(u => decodeURIComponent(u.split('/').pop().slice(0, -5))));
 }
 
 // --- Worker ---
@@ -249,6 +250,8 @@ export async function speak(text, { voiceName, rate = 1, volume = 1 }, { onstart
             if (i === 0) onstart();
         }
     } catch (e) {
-        if (!me.cancelled) onerror(e);
+        if (me.cancelled) return;
+        stop(); // a later clause failed: silence the ones already scheduled
+        onerror(e);
     }
 }

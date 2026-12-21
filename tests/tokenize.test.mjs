@@ -7,9 +7,9 @@ const noop = () => {};
 const win = { speechSynthesis: { getVoices: () => [{}], addEventListener: noop }, addEventListener: noop };
 win.parent = win;
 const piper = { setProgressHandler: noop, stop: noop, isNaturalVoice: () => false };
-const ctx = vm.createContext({ window: win, chrome: { runtime: { onMessage: { addListener: noop } } }, piper, Intl, setTimeout, clearTimeout, console });
-// Run as a classic script (so its functions land on ctx): the piper import is replaced by the stub above
-const src = readFileSync(new URL('../ui/offscreen.js', import.meta.url), 'utf8').replace(/^import .*$/m, '');
+const ctx = vm.createContext({ window: win, chrome: { runtime: { onMessage: { addListener: noop } } }, piper, DEFAULTS: {}, Intl, setTimeout, clearTimeout, console });
+// Run as a classic script (so its functions land on ctx): the imports are replaced by the stubs above
+const src = readFileSync(new URL('../ui/offscreen.js', import.meta.url), 'utf8').replace(/^import .*$/gm, '');
 vm.runInContext(src, ctx);
 const { tokenizeSentences, splitLong } = ctx;
 

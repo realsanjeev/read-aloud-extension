@@ -29,7 +29,9 @@ const page2 = [
   at('Still continuing here. Done.', 50, 700),
   at('42', 300, 30),
 ];
-const page3 = [header(750), at('Last page text.', 50, 700), at('43', 300, 30)];
+// Synthetic italic: a sheared matrix (c set, b zero) is text to read, not a rotated stamp
+const slanted = (str, x, y) => ({ ...at(str, x, y), transform: [10, 0, 2, 10, x, y] });
+const page3 = [header(750), at('Last page text.', 50, 700), slanted('Slanted words here.', 50, 670), at('43', 300, 30)];
 
 const text = pdfPagesToText([page1, page2, page3].map(items => ({ height: 792, items })));
 assert.deepEqual(text.split('\n'), [
@@ -38,5 +40,6 @@ assert.deepEqual(text.split('\n'), [
   'Table 1. Results on the benchmark.',
   'Still continuing here. Done.',
   'Last page text.',
+  'Slanted words here.',
 ]);
 console.log('pdf-text ok');

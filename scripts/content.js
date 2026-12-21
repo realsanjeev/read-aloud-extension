@@ -7,12 +7,11 @@ window.__readAloudContentScriptLoaded = true;
 let miniPlayer = null;
 let ui = null; // the mini-player's elements, found once
 let playerSentences = [];
-let currentSentenceText = "";
-let lastKnownIndex = 0;
+let shownIndex = 0;    // where the player is, or was when it stopped (a stop rewinds it to 0)
 let wasEverActive = false;
 let closedByUser = false;
 let playerEnabled = false;
-let currentSettings = { rate: 1.0, pitch: 1.0, volume: 1.0 };
+let rate = 1;
 
 const SPEEDS = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
 
@@ -37,26 +36,16 @@ window.addEventListener('pagehide', () => safeSendMessage({ type: 'PAGE_LEFT' })
 
 // Listen for messages from the popup / background
 chrome.runtime.onMessage.addListener((msg) => {
-    if (msg.type === 'UPDATE_UI') {
-        const state = msg.state;
-        if (state) {
-            updateMiniPlayer(state);
-        }
-        return;
+    if (msg.type === 'UPDATE_UI' && msg.state) updateMiniPlayer(msg.state);
+    if (msg.type !== 'TOGGLE_MINI_PLAYER') return;
+    playerEnabled = msg.visible;
+    if (msg.visible) {
+        closedByUser = false;
+        ensureMiniPlayer();
+    } else {
+        hideMiniPlayer();
     }
-
-    if (msg.type === 'TOGGLE_MINI_PLAYER') {
-        if (msg.visible) {
-            closedByUser = false;
-            playerEnabled = true;
-            ensureMiniPlayer();
-        } else {
-            playerEnabled = false;
-            hideMiniPlayer();
-        }
-        safeSendMessage({ type: 'GET_STATE' }).then((r) => r?.state && updateMiniPlayer(r.state));
-        return;
-    }
+    safeSendMessage({ type: 'GET_STATE' }).then((r) => r?.state && updateMiniPlayer(r.state));
 });
 
 function extractContentFromPage() {
@@ -68,41 +57,27 @@ function extractContentFromPage() {
     if (/^text\/(plain|markdown|x-markdown)/.test(document.contentType)) {
         const text = document.body.innerText.trim();
         if (!/\.md$/i.test(location.pathname) && !/markdown/.test(document.contentType)) return text;
-        return text
-            .replace(/#+\s+/g, '')
-            .replace(/\*\*|__/g, '')
-            .replace(/\*|_/g, '')
-            .replace(/`{1,3}[^`]*`{1,3}/g, '')
-            .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-            .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
-            .replace(/>\s+/g, '')
-            .replace(/-{3,}/g, '')
-            .trim();
+        return stripMarkdown(text);
     }
 
-    // 2. Use Readability.js if available
-    if (typeof Readability !== 'undefined') {
-        try {
-            const documentClone = document.cloneNode(true);
-            const reader = new Readability(documentClone);
-            const article = reader.parse();
-            
-            if (article && article.content) {
-                const doc = new DOMParser().parseFromString(article.content, 'text/html');
-                // textContent ignores layout: minified "<h3>A</h3><p>B</p>" or "<a>A</a><a>B</a>" reads "AB"
-                const block = /^(P|LI|H[1-6]|DIV|BR|TR|TD|TH|UL|OL|TABLE|BLOCKQUOTE|PRE|DT|DD|FIGCAPTION|SECTION|ARTICLE|HEADER|FOOTER)$/;
-                for (const el of doc.body.querySelectorAll('*')) {
-                    if (block.test(el.tagName)) { el.before('\n'); el.after('\n'); }
-                    else if (el.nextSibling?.nodeType === Node.ELEMENT_NODE) el.after(' ');
-                }
-                const text = doc.body.textContent.trim();
-                if (text.length > 100) return text;
+    // 2. Readability.js, injected with this script
+    try {
+        const article = new Readability(document.cloneNode(true)).parse();
+        if (article?.content) {
+            const doc = new DOMParser().parseFromString(article.content, 'text/html');
+            // textContent ignores layout: minified "<h3>A</h3><p>B</p>" or "<a>A</a><a>B</a>" reads "AB"
+            const block = /^(P|LI|H[1-6]|DIV|BR|TR|TD|TH|UL|OL|TABLE|BLOCKQUOTE|PRE|DT|DD|FIGCAPTION|SECTION|ARTICLE|HEADER|FOOTER)$/;
+            for (const el of doc.body.querySelectorAll('*')) {
+                if (block.test(el.tagName)) { el.before('\n'); el.after('\n'); }
+                else if (el.nextSibling?.nodeType === Node.ELEMENT_NODE) el.after(' ');
             }
-        } catch (e) {
-            console.error("[ReadAloud] Readability parsing failed:", e);
+            const text = doc.body.textContent.trim();
+            if (text.length > 100) return text;
         }
+    } catch (e) {
+        console.error('[ReadAloud] Readability parsing failed:', e);
     }
-    
+
     // 3. Fallback to basic innerText but try to be smart about common content areas
     const contentAreas = [
         'article', 'main', '.content', '.post', '#content', '#main',
@@ -120,19 +95,31 @@ function extractContentFromPage() {
     return document.body.innerText.trim();
 }
 
+/** Markdown source to speakable prose: the words stay, the syntax and code blocks go. */
+function stripMarkdown(md) {
+    return md
+        .replace(/```[\s\S]*?```/g, '')                     // code blocks aren't prose
+        .replace(/`([^`\n]+)`/g, '$1')                      // inline code: keep the words
+        .replace(/!\[[^\]]*\]\([^)]*\)/g, '')                // images, before links (same syntax plus "!")
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')             // links: keep the text
+        .replace(/^ {0,3}#{1,6}\s+/gm, '')                  // headings
+        .replace(/^ {0,3}>\s?/gm, '')                       // block quotes, not "x > 5"
+        .replace(/^ {0,3}([-*_])(?:\s*\1){2,}\s*$/gm, '')  // rules: ---, * * *
+        .replace(/(?<![\w*])(\*\*|__|\*|_)(?=\S)(.+?)(?<=\S)\1(?![\w*])/g, '$2') // emphasis, not snake_case
+        .trim();
+}
+
 // --- Floating Mini-Player ---
 
+/** The next preset speed up or down from any speed, including slider values between presets. */
 function cycleSpeed(current, direction) {
-    const idx = SPEEDS.indexOf(current);
-    if (idx === -1) return SPEEDS[Math.floor(SPEEDS.length / 2)];
-    const next = idx + direction;
-    if (next < 0) return SPEEDS[0];
-    if (next >= SPEEDS.length) return SPEEDS[SPEEDS.length - 1];
-    return SPEEDS[next];
+    return direction > 0
+        ? SPEEDS.find(s => s > current + 0.001) ?? SPEEDS.at(-1)
+        : SPEEDS.findLast(s => s < current - 0.001) ?? SPEEDS[0];
 }
 
 function updateSpeedDisplay() {
-    if (ui) ui.speed.textContent = `${parseFloat(currentSettings.rate.toFixed(2))}×`;
+    if (ui) ui.speed.textContent = `${parseFloat(rate.toFixed(2))}×`;
 }
 
 function ensureMiniPlayer() {
@@ -390,10 +377,12 @@ function ensureMiniPlayer() {
     // Restore position if saved
     chrome.storage.local.get('miniPlayerPos').then(({ miniPlayerPos }) => {
         if (miniPlayerPos) {
+            // Kept on screen: the window may be smaller than when it was saved
+            const clamp = (v, max) => `${Math.max(0, Math.min(parseFloat(v) || 0, max))}px`;
             container.style.bottom = 'auto';
             container.style.right = 'auto';
-            container.style.left = miniPlayerPos.left;
-            container.style.top = miniPlayerPos.top;
+            container.style.left = clamp(miniPlayerPos.left, window.innerWidth - container.offsetWidth);
+            container.style.top = clamp(miniPlayerPos.top, window.innerHeight - container.offsetHeight);
         }
     });
 
@@ -423,11 +412,11 @@ function ensureMiniPlayer() {
 
     // Event listeners inside Shadow Root
     const changeSpeed = (direction) => {
-        const newRate = cycleSpeed(currentSettings.rate, direction);
-        if (newRate === currentSettings.rate) return;
-        currentSettings.rate = newRate;
+        const newRate = cycleSpeed(rate, direction);
+        if (newRate === rate) return;
+        rate = newRate;
         updateSpeedDisplay();
-        chrome.storage.sync.set({ rate: newRate });
+        chrome.storage.sync.set({ rate });
     };
     const actions = {
         'mini-toggle': () => safeSendMessage({ type: 'TOGGLE_PLAY' }),
@@ -456,52 +445,26 @@ function hideMiniPlayer() {
 }
 
 function updateMiniPlayer(state) {
-    if (!state) return;
-
-    if (state.sentences && state.sentences.length > 0) {
-        playerSentences = state.sentences;
-    }
-    if (state.settings) {
-        currentSettings = { ...currentSettings, ...state.settings };
-        updateSpeedDisplay();
-    }
-
-    const hasContent = playerSentences.length > 0;
+    if (state.sentences?.length) playerSentences = state.sentences;
+    if (state.settings) rate = state.settings.rate;
     const isActive = state.isPlaying || state.isPaused;
-
-    if (!hasContent) return;
-    if (closedByUser) return;
-    if (!playerEnabled) return;
-
-    if (isActive) {
-        wasEverActive = true;
-        lastKnownIndex = state.currentIndex;
-    }
+    if (isActive || !wasEverActive) shownIndex = state.currentIndex;
+    wasEverActive ||= isActive;
+    if (!playerSentences.length || closedByUser || !playerEnabled) return;
 
     ensureMiniPlayer();
-
-    const displayIndex = isActive ? state.currentIndex : (wasEverActive ? lastKnownIndex : state.currentIndex);
-    const sentence = playerSentences[displayIndex] || '';
-    const totalSentences = state.totalSentences || playerSentences.length;
-
-    if (sentence !== currentSentenceText) {
-        ui.sentence.textContent = ui.sentence.title = currentSentenceText = sentence;
-    }
-
-    if (totalSentences > 0) {
-        ui.progressBar.style.setProperty('--mini-progress', Math.min(((displayIndex + 1) / totalSentences) * 100, 100) + '%');
-        ui.progressText.textContent = `${displayIndex + 1}/${totalSentences}`;
-    }
+    const sentence = playerSentences[shownIndex] || '';
+    const total = state.totalSentences || playerSentences.length;
+    if (sentence !== ui.sentence.textContent) ui.sentence.textContent = ui.sentence.title = sentence;
+    ui.progressBar.style.setProperty('--mini-progress', `${Math.min((shownIndex + 1) / total * 100, 100)}%`);
+    ui.progressText.textContent = `${shownIndex + 1}/${total}`;
 
     const playing = state.isPlaying && !state.isPaused;
     ui.playIcon.classList.toggle('hidden', playing);
     ui.pauseIcon.classList.toggle('hidden', !playing);
     ui.toggle.classList.toggle('active', playing);
-
-    ui.prev.disabled = displayIndex <= 0;
-    ui.next.disabled = displayIndex >= (playerSentences.length - 1);
-
-    // Update speed display
+    ui.prev.disabled = shownIndex <= 0;
+    ui.next.disabled = shownIndex >= playerSentences.length - 1;
     updateSpeedDisplay();
 }
 

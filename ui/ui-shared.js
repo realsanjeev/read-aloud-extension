@@ -1,20 +1,11 @@
 // ui-shared.js - Shared UI logic for popup and pdf-viewer
-import { debounce } from './utils.js';
+import { DEFAULTS, debounce } from './utils.js';
 import * as piper from './piper.js';
 
 const MAX_VOICE_RETRIES = 20;
 
-// Every setting the UI pages keep in chrome.storage.sync, with its default
-const DEFAULTS = {
-  voiceName: null,
-  rate: 1,
-  pitch: 1,
-  volume: 1,
-  highlightMode: 'sentence',
-  autoScroll: true,
-  theme: 'auto',
-  miniPlayer: true,
-};
+/** Every element with an id, keyed by it. Module scripts run after parsing, so the page is complete. */
+export const getElements = () => Object.fromEntries([...document.querySelectorAll('[id]')].map(el => [el.id, el]));
 
 export function createBaseState() {
   return {
@@ -256,10 +247,9 @@ export function setupVoiceSelection(uiState, elements, onVoicesChanged = null) {
     const changed = state.voiceStatus !== undefined && state.voiceStatus !== status;
     if (changed) status = state.voiceStatus;
     if (state.voiceReady) {
-      // Just downloaded: switch to it
+      // Just downloaded: switch to it (the background saves the choice)
       downloaded.add(state.voiceReady);
-      uiState.settings.voiceName = piper.naturalVoice(state.voiceReady).name;
-      chrome.storage.sync.set({ voiceName: uiState.settings.voiceName });
+      uiState.settings.voiceName = state.voiceReadyName;
       updateVoices();
     } else if (changed) {
       // Only the status: rebuilding the lists on every progress tick would close them under the pointer
@@ -277,50 +267,37 @@ export function setupVoiceSelection(uiState, elements, onVoicesChanged = null) {
   return updateVoices();
 }
 
-export function handleUpdateUI(uiState, state, callbacks) {
-  const hasSentences = state.sentences && state.sentences.length > 0;
-  const needsRerender = hasSentences && (
-    uiState.sentences.length !== state.sentences.length ||
-    uiState.sentences[0] !== state.sentences[0]
-  );
-
-  if (hasSentences) {
-    uiState.sentences = state.sentences;
-  }
-
-  const { sentences, settings: stateSettings, ...rest } = state;
+export function handleUpdateUI(uiState, state, elements) {
+  const { sentences, settings, ...rest } = state;
+  const needsRerender = sentences?.length > 0 &&
+    (uiState.sentences.length !== sentences.length || uiState.sentences[0] !== sentences[0]);
+  if (sentences?.length) uiState.sentences = sentences;
   Object.assign(uiState, rest);
-  if (stateSettings) {
-    Object.assign(uiState.settings, stateSettings);
-  }
+  if (settings) Object.assign(uiState.settings, settings);
 
-  if (needsRerender && callbacks.renderSentences) {
-    callbacks.renderSentences();
-  }
+  if (needsRerender) renderSentences(uiState, elements.textArea);
+  if (state.wordBoundary) highlightWord(uiState, elements.textArea, state.wordBoundary);
+  else highlightCurrentSentence(uiState, elements.textArea);
 
-  if (state.wordBoundary) {
-    if (callbacks.highlightWord) callbacks.highlightWord(state.wordBoundary);
-  } else {
-    if (callbacks.highlightCurrentSentence) callbacks.highlightCurrentSentence();
-  }
-
-  if (callbacks.togglePlayIcon) callbacks.togglePlayIcon(uiState.isPlaying && !uiState.isPaused);
-  if (callbacks.updatePlayingClass) callbacks.updatePlayingClass();
-  if (callbacks.updateProgress) callbacks.updateProgress();
-  if (callbacks.updatePlayButtonState) callbacks.updatePlayButtonState();
+  const playing = uiState.isPlaying && !uiState.isPaused;
+  elements.iconPlay.classList.toggle('hidden', playing);
+  elements.iconPause.classList.toggle('hidden', !playing);
+  elements.textArea.classList.toggle('is-playing', playing);
+  updateProgress(uiState, elements);
+  setControlsEnabled(elements, uiState.sentences.length > 0);
 }
 
 // The highlighted elements, so moving the highlight doesn't search the whole document
 let highlighted = null;
 let highlightedWord = null;
 
-export function renderSentences(uiState, container, sendJumpCommand) {
+function renderSentences(uiState, container) {
   highlighted = highlightedWord = null;
   const breaks = new Set(uiState.lineBreaks);
   const byWord = uiState.settings.highlightMode === 'word';
   container.onclick = (e) => {
     const sentenceEl = e.target.closest('[data-index]');
-    if (sentenceEl) sendJumpCommand(Number(sentenceEl.dataset.index));
+    if (sentenceEl) sendCommand('JUMP', { index: Number(sentenceEl.dataset.index) });
   };
   const frag = document.createDocumentFragment(); // one DOM insertion for the whole text
   uiState.sentences.forEach((sentence, index) => {
@@ -334,6 +311,7 @@ export function renderSentences(uiState, container, sendJumpCommand) {
         wspan.className = 'word';
         span.append(wspan);
       }
+      span.append(' '); // between sentences, as in sentence mode; a text node, so not counted as a word
     } else {
       span.textContent = sentence + " ";
     }
@@ -344,33 +322,27 @@ export function renderSentences(uiState, container, sendJumpCommand) {
   container.replaceChildren(frag);
 }
 
-export function updateProgress(uiState, progressBar, progressText) {
-  const total = uiState.sentences?.length;
+function updateProgress(uiState, { progressBar, progressText }) {
+  const total = uiState.sentences.length;
   if (!total) return;
   const current = Math.min(uiState.currentIndex + 1, total);
   progressBar.style.width = `${(current / total) * 100}%`;
-  if (progressText) progressText.textContent = `${current} / ${total}`;
+  progressText.textContent = `${current} / ${total}`;
 }
 
-export function togglePlayIcon(active, iconPlay, iconPause) {
-  iconPlay.classList.toggle('hidden', active);
-  iconPause.classList.toggle('hidden', !active);
+/** Re-draw the text, e.g. after the highlight mode changed. */
+export function rerender(uiState, elements) {
+  renderSentences(uiState, elements.textArea);
+  highlightCurrentSentence(uiState, elements.textArea);
 }
 
-// --- Shared controller functions (eliminates popup/pdf-viewer duplication) ---
-
-/**
- * Enable or disable all player control buttons.
- */
+/** The player buttons, and the popup's copy / download: they need text to act on. */
 export function setControlsEnabled(elements, enabled) {
-  for (const key of ['btnPlay', 'btnPrev', 'btnNext', 'btnPrevPara', 'btnNextPara']) {
+  for (const key of ['btnPlay', 'btnPrev', 'btnNext', 'btnPrevPara', 'btnNextPara', 'btnCopy', 'btnDownload']) {
     if (elements[key]) elements[key].disabled = !enabled;
   }
 }
 
-/**
- * Highlight the current sentence in the text area and optionally auto-scroll.
- */
 function setHighlight(el) {
   if (el === highlighted) return false;
   highlighted?.classList.remove('highlight');
@@ -381,7 +353,7 @@ function setHighlight(el) {
   return true;
 }
 
-export function highlightCurrentSentence(uiState, textContent) {
+function highlightCurrentSentence(uiState, textContent) {
   const el = document.getElementById(`sentence-${uiState.currentIndex}`);
   // Only on a change: updates also arrive for play/pause, and a repeat scroll would fight the user's
   if (setHighlight(el) && el && uiState.settings.autoScroll && !isElementInViewport(el, textContent)) {
@@ -389,10 +361,8 @@ export function highlightCurrentSentence(uiState, textContent) {
   }
 }
 
-/**
- * Highlight a specific word within a sentence (word-level highlight mode).
- */
-export function highlightWord(uiState, textContent, boundary) {
+/** Word highlight mode: the word being spoken, inside its sentence. */
+function highlightWord(uiState, textContent, boundary) {
   const sentenceEl = document.getElementById(`sentence-${boundary.sentenceIndex}`);
   if (!sentenceEl) return;
   setHighlight(sentenceEl);
@@ -414,27 +384,16 @@ export function highlightWord(uiState, textContent, boundary) {
   }
 }
 
-/**
- * Send a command message to the background.
- */
 export function sendCommand(type, payload = {}) {
   return chrome.runtime.sendMessage({ type, ...payload }).catch((e) => console.warn(`${type} failed:`, e.message));
 }
 
-/**
- * Persist current settings to chrome.storage.sync. The background forwards
- * player-relevant changes (voice, rate, pitch, volume, highlight mode) to the player.
- */
-export function saveSettings(uiState) {
+// The background forwards the player's settings from chrome.storage.sync to it
+function saveSettings(uiState) {
   return chrome.storage.sync.set(uiState.settings);
 }
 
-/**
- * Wire up all settings panel event listeners (sliders, selects, checkboxes, buttons).
- * `extraHandlers` can include:
- *   - onMiniPlayerChange(checked): called when the mini-player checkbox toggles
- *   - onHighlightModeChange(): called after highlight mode changes (to re-render)
- */
+/** onHighlightModeChange: re-draw the text, on pages that show it. onMiniPlayerChange(checked): popup only. */
 export function wireSettingsListeners(uiState, elements, extraHandlers = {}) {
   const debouncedSave = debounce(() => saveSettings(uiState), 300);
 
@@ -473,104 +432,51 @@ export function wireSettingsListeners(uiState, elements, extraHandlers = {}) {
   onPick(elements.themeSeg, 'theme', String, applyTheme);
   onPick(elements.highlightSeg, 'highlightMode', String, extraHandlers.onHighlightModeChange);
 
-  if (elements.voiceSelect) {
-    elements.voiceSelect.onchange = (e) => {
-      uiState.settings.voiceName = e.target.value;
+  const onChange = (el, key, prop, after) => {
+    if (!el) return;
+    el.onchange = (e) => {
+      uiState.settings[key] = e.target[prop];
       saveSettings(uiState);
+      after?.(e.target[prop]);
     };
+  };
+  onChange(elements.voiceSelect, 'voiceName', 'value');
+  onChange(elements.chkAutoScroll, 'autoScroll', 'checked');
+  onChange(elements.chkMiniPlayer, 'miniPlayer', 'checked', extraHandlers.onMiniPlayerChange);
+
+  if (elements.settingsPanel) {
+    elements.btnSettings.onclick = () => elements.settingsPanel.classList.toggle('closed');
+    elements.btnCloseSettings.onclick = () => elements.settingsPanel.classList.add('closed');
   }
 
-  if (elements.chkAutoScroll) {
-    elements.chkAutoScroll.onchange = (e) => {
-      uiState.settings.autoScroll = e.target.checked;
-      saveSettings(uiState);
-    };
-  }
+  // The settings the player would use, before they're saved
+  elements.btnTestVoice.onclick = () => {
+    const { voiceName, rate, pitch, volume } = uiState.settings;
+    sendCommand('TEST', { voiceName, rate, pitch, volume });
+  };
 
-  if (elements.chkMiniPlayer) {
-    elements.chkMiniPlayer.onchange = (e) => {
-      uiState.settings.miniPlayer = e.target.checked;
-      saveSettings(uiState);
-      if (extraHandlers.onMiniPlayerChange) extraHandlers.onMiniPlayerChange(e.target.checked);
-    };
-  }
-
-  if (elements.btnSettings && elements.settingsPanel) {
-    elements.btnSettings.onclick = () => {
-      elements.settingsPanel.classList.toggle('hidden');
-    };
-  }
-  if (elements.btnCloseSettings && elements.settingsPanel) {
-    elements.btnCloseSettings.onclick = () => elements.settingsPanel.classList.add('hidden');
-  }
-
-  if (elements.btnTestVoice) {
-    elements.btnTestVoice.onclick = () => {
-      sendCommand('TEST', {
-        voiceName: uiState.settings.voiceName,
-        rate: uiState.settings.rate,
-        pitch: uiState.settings.pitch,
-        volume: uiState.settings.volume
-      });
-    };
-  }
-
-  if (elements.btnReset) {
-    elements.btnReset.onclick = async () => {
-      if (!confirm('Reset all settings to defaults? This cannot be undone.')) return;
-      // The voice stays: the default (none) would leave a browser without voices unable to speak
-      uiState.settings = { ...DEFAULTS, voiceName: uiState.settings.voiceName };
-      await saveSettings(uiState);
-      syncControls(uiState, elements);
-      applyTheme(uiState.settings.theme);
-    };
-  }
-}
-
-/**
- * Wire up playback control buttons (play, stop, next, prev, paragraph nav).
- * `playGuard` is called before play — should return true if play should be blocked.
- */
-export function wirePlayerControls(uiState, elements, playGuard = null) {
-  if (elements.btnPlay) {
-    elements.btnPlay.onclick = () => {
-      if (playGuard && playGuard()) return;
-      sendCommand('TOGGLE_PLAY');
-    };
-  }
-
-  if (elements.btnNext) {
-    elements.btnNext.onclick = () => sendCommand('NEXT');
-  }
-  if (elements.btnPrev) {
-    elements.btnPrev.onclick = () => sendCommand('PREV');
-  }
-
-  if (elements.btnNextPara) {
-    elements.btnNextPara.onclick = () => sendCommand('NEXT_PARA');
-  }
-  if (elements.btnPrevPara) {
-    elements.btnPrevPara.onclick = () => sendCommand('PREV_PARA');
-  }
-}
-
-/**
- * Create the standard callbacks object for handleUpdateUI.
- * Eliminates boilerplate in popup.js and pdf-viewer.js.
- * `extraCallbacks` can override any default callback (e.g. updatePlayButtonState).
- */
-export function createHandleUpdateUICallbacks(uiState, elements, extraCallbacks = {}) {
-  return {
-    renderSentences: () => renderSentences(uiState, elements.textContent, (index) => sendCommand('JUMP', { index })),
-    highlightWord: (boundary) => highlightWord(uiState, elements.textContent, boundary),
-    highlightCurrentSentence: () => highlightCurrentSentence(uiState, elements.textContent),
-    togglePlayIcon: (active) => togglePlayIcon(active, elements.iconPlay, elements.iconPause),
-    updateProgress: () => updateProgress(uiState, elements.progressBar, elements.progressText),
-    updatePlayButtonState: () => setControlsEnabled(elements, uiState.sentences.length > 0),
-    updatePlayingClass: () => {
-      if (elements.textContent) elements.textContent.classList.toggle('is-playing', uiState.isPlaying && !uiState.isPaused);
-    },
-    ...extraCallbacks
+  elements.btnReset.onclick = async () => {
+    if (!confirm('Reset all settings to defaults? This cannot be undone.')) return;
+    // The voice stays: the default (none) would leave a browser without voices unable to speak
+    uiState.settings = { ...DEFAULTS, voiceName: uiState.settings.voiceName };
+    await saveSettings(uiState);
+    syncControls(uiState, elements);
+    applyTheme(uiState.settings.theme);
+    extraHandlers.onHighlightModeChange?.(uiState.settings.highlightMode);
+    extraHandlers.onMiniPlayerChange?.(uiState.settings.miniPlayer);
   };
 }
 
+/** beforePlay(): returns true to keep Play from toggling playback (it acted instead). */
+export function wirePlayerControls(uiState, elements, beforePlay = () => false) {
+  elements.btnPlay.onclick = () => beforePlay() || sendCommand('TOGGLE_PLAY');
+  const commands = { btnNext: 'NEXT', btnPrev: 'PREV', btnNextPara: 'NEXT_PARA', btnPrevPara: 'PREV_PARA' };
+  for (const [id, type] of Object.entries(commands)) elements[id].onclick = () => sendCommand(type);
+
+  // Seekable progress bar; the player keeps the index within the text
+  elements.progressContainer.onclick = (e) => {
+    if (uiState.sentences.length === 0) return;
+    const rect = elements.progressContainer.getBoundingClientRect();
+    sendCommand('JUMP', { index: Math.round((e.clientX - rect.left) / rect.width * (uiState.sentences.length - 1)) });
+  };
+}

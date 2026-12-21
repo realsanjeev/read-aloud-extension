@@ -29,7 +29,7 @@ function pageLines(items, minSize) {
   let last = null;
   for (const it of items) {
     const [a, b, c, d, x, y] = it.transform;
-    if (b || c) continue;                    // rotated: arXiv side stamp, axis labels
+    if (b) continue;                         // rotated: arXiv side stamp, axis labels (c alone is the shear of synthetic italics)
     const size = Math.hypot(c, d);
     if (!it.str) {
       if (it.hasEOL) line = null;

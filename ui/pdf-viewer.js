@@ -6,61 +6,25 @@ import { pdfPagesToText } from './pdf-text.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('lib/pdf.worker.min.mjs');
 
-// --- DOM Elements ---
-const elements = {
-  btnPlay: document.getElementById('btnPlay'),
-  btnPrev: document.getElementById('btnPrev'),
-  btnNext: document.getElementById('btnNext'),
-  btnPrevPara: document.getElementById('btnPrevPara'),
-  btnNextPara: document.getElementById('btnNextPara'),
-  btnSettings: document.getElementById('btnSettings'),
-  textContent: document.getElementById('textArea'),
-  progressBar: document.getElementById('progressBar'),
-  progressText: document.getElementById('progressText'),
-  btnSpeed: document.getElementById('btnSpeed'),
-  iconPlay: document.getElementById('iconPlay'),
-  iconPause: document.getElementById('iconPause'),
-  settingsPanel: document.getElementById('settingsPanel'),
-  btnCloseSettings: document.getElementById('btnCloseSettings'),
-  btnReset: document.getElementById('btnReset'),
-  btnTestVoice: document.getElementById('btnTestVoice'),
-  voiceSelect: document.getElementById('voiceSelect'),
-  voiceError: document.getElementById('voiceError'),
-  rateRange: document.getElementById('rateRange'),
-  rateValue: document.getElementById('rateValue'),
-  ratePresets: document.getElementById('ratePresets'),
-  pitchRange: document.getElementById('pitchRange'),
-  pitchValue: document.getElementById('pitchValue'),
-  volumeRange: document.getElementById('volumeRange'),
-  volumeValue: document.getElementById('volumeValue'),
-  themeSeg: document.getElementById('themeSeg'),
-  highlightSeg: document.getElementById('highlightSeg'),
-  chkAutoScroll: document.getElementById('chkAutoScroll'),
-  dropZone: document.getElementById('dropZone'),
-  playerControls: document.getElementById('playerControls'),
-  btnBrowse: document.getElementById('btnBrowse'),
-  fileInput: document.getElementById('fileInput'),
-};
-
-// --- Global State ---
+const elements = shared.getElements();
 const uiState = shared.createBaseState();
-let contentReady = false;
+// This tab, and what it handed the player: another tab may take the (single) player over
+const myTabId = (await chrome.tabs.getCurrent()).id;
+let reading = null;       // { text, positionKey }
+let playerTabId = null;   // the tab the player is reading now
 
-// --- Helpers ---
-
-function updatePlayButtonState() {
-  shared.setControlsEnabled(elements, uiState.sentences.length > 0);
-}
-
-function showDropZone() {
-  elements.textContent.classList.add('hidden');
+/** A message in place of the text, with the drop zone under it to offer another file. */
+function showMessage(title, detail = '') {
+  elements.textArea.innerHTML = '<div class="error-state"><p><strong></strong><br><small></small></p></div>';
+  elements.textArea.querySelector('strong').textContent = title;
+  elements.textArea.querySelector('small').textContent = detail;
+  elements.textArea.classList.remove('hidden');
   elements.dropZone.classList.remove('hidden');
-  elements.playerControls.classList.add('hidden');
-  shared.setControlsEnabled(elements, false);
 }
 
-function showTextArea() {
-  elements.textContent.classList.remove('hidden');
+function showLoading(text) {
+  elements.textArea.innerHTML = `<div class="loading-state"><div class="spinner"></div><p>${text}</p></div>`;
+  elements.textArea.classList.remove('hidden');
   elements.dropZone.classList.add('hidden');
 }
 
@@ -69,38 +33,32 @@ function showTextArea() {
  * `positionKey` identifies the document for resume (URL or file_upload://name).
  */
 async function startReading(text, positionKey) {
-  if (!text) {
-    elements.textContent.innerHTML = '<p class="placeholder-text">No text found in PDF.</p>';
-    return;
-  }
-  contentReady = true;
+  if (!text) return showMessage('No text found in this PDF.', 'It may be scanned images, which have no text to read.');
+  reading = { text, positionKey };
   elements.playerControls.classList.remove('hidden');
-  const saved = await getSavedPosition(positionKey);
-  const index = saved && saved.index > 0 ? saved.index : 0;
-  // This tab's id lets the background stop playback when the viewer is closed
-  const tabId = (await chrome.tabs.getCurrent())?.id;
-  shared.sendCommand('INIT', { text, index, tabId, tabUrl: positionKey, autoPlay: true });
-  updatePlayButtonState();
+  await sendInit((await getSavedPosition(positionKey))?.index || 0);
+}
+
+// The tab id lets the background stop playback when the viewer is closed
+function sendInit(index) {
+  playerTabId = uiState.tabId = myTabId; // set first: the INIT's own update must be accepted
+  return shared.sendCommand('INIT', { text: reading.text, index, tabId: playerTabId, tabUrl: reading.positionKey, autoPlay: true });
 }
 
 async function handleLocalFile(file) {
   try {
-    elements.textContent.innerHTML = '<p class="placeholder-text">Reading PDF file and extracting text...</p>';
-    showTextArea();
+    showLoading('Extracting text…');
     const text = await extractPdfText(new Uint8Array(await file.arrayBuffer()));
     await startReading(text, `file_upload://${file.name}`);
   } catch (err) {
-    console.error("Local PDF extraction failed:", err);
-    elements.textContent.innerHTML = '<p class="error">Error extracting PDF: <span class="error-msg"></span></p>';
-    const errorMsgEl = elements.textContent.querySelector('.error-msg');
-    if (errorMsgEl) errorMsgEl.textContent = err.message || 'Unknown error';
+    console.error('Local PDF extraction failed:', err);
+    showMessage('Could not read this PDF.', err.message);
   }
 }
 
 async function loadPdfFromSource(sourceUrl) {
   try {
-    elements.textContent.innerHTML = '<p class="placeholder-text">Loading PDF and extracting text...</p>';
-    showTextArea();
+    showLoading('Loading PDF…');
 
     let pdfData = sourceUrl;
     if (!sourceUrl.startsWith('file://')) {
@@ -108,135 +66,80 @@ async function loadPdfFromSource(sourceUrl) {
       if (!(await chrome.permissions.contains({ origins }))) {
         // permissions.request() only works inside a user gesture, so ask via a button.
         await new Promise((resolve, reject) => {
-          elements.textContent.innerHTML = `
-            <div style="padding: 20px; text-align: center;">
+          elements.textArea.innerHTML = `
+            <div class="error-state">
               <p class="placeholder-text">Allow access to this site so the PDF can be downloaded.</p>
               <button id="btnGrantAccess" class="retry-btn">Allow access</button>
             </div>`;
           document.getElementById('btnGrantAccess').onclick = () => {
             chrome.permissions.request({ origins }).then((granted) => {
               if (!granted) return reject(new Error('Host permission denied. Please allow access to this site to load the PDF.'));
-              elements.textContent.innerHTML = '<p class="placeholder-text">Loading PDF and extracting text...</p>';
+              showLoading('Loading PDF…');
               resolve();
             }, reject);
           };
         });
       }
       const response = await fetch(sourceUrl);
-      if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+      if (!response.ok) throw new Error(`The server answered HTTP ${response.status}.`);
       pdfData = new Uint8Array(await response.arrayBuffer());
     }
     await startReading(await extractPdfText(pdfData), sourceUrl);
   } catch (err) {
-    console.error("PDF load failed:", err);
-    elements.textContent.innerHTML = `
-      <div style="padding: 20px; text-align: center;">
-        <p class="error" style="font-weight: bold; margin-bottom: 12px;">Failed to Load PDF</p>
-        <p class="error-detail" style="font-size: 0.9rem; color: var(--text-secondary); margin-bottom: 24px;"></p>
-      </div>
-    `;
-    const errorDetailEl = elements.textContent.querySelector('.error-detail');
-    if (errorDetailEl) {
-      errorDetailEl.textContent = err.message || "An unknown error occurred while trying to parse the PDF.";
-    }
-    // Keep the error visible and offer the drop zone below it
-    elements.dropZone.classList.remove('hidden');
+    console.error('PDF load failed:', err);
+    showMessage('Failed to load the PDF.', err.message);
   }
 }
 
 // --- Initialization ---
-document.addEventListener('DOMContentLoaded', async () => {
-  shared.setControlsEnabled(elements, false);
-  await shared.loadSharedSettings(uiState, elements);
-  shared.applyTheme(uiState.settings.theme);
-  shared.setupVoiceSelection(uiState, { voiceSelect: elements.voiceSelect, voiceError: elements.voiceError });
+await shared.loadSharedSettings(uiState, elements);
+shared.applyTheme(uiState.settings.theme);
+shared.setupVoiceSelection(uiState, elements);
+shared.wireSettingsListeners(uiState, elements, { onHighlightModeChange: () => shared.rerender(uiState, elements) });
+// Another tab took the player since: hand this PDF back, where it was
+shared.wirePlayerControls(uiState, elements, () => reading && playerTabId !== myTabId && !!sendInit(uiState.currentIndex));
 
-  // Wire up settings panel event listeners
-  shared.wireSettingsListeners(uiState, elements, {
-    onHighlightModeChange: () => {
-      shared.renderSentences(uiState, elements.textContent, (index) => shared.sendCommand('JUMP', { index }));
-      shared.highlightCurrentSentence(uiState, elements.textContent);
-    }
-  });
-  
-  shared.wirePlayerControls(uiState, elements, () => {
-    if (!contentReady || uiState.sentences.length === 0) {
-      elements.textContent.classList.add('shake');
-      setTimeout(() => elements.textContent.classList.remove('shake'), 400);
-      return true; // block play
-    }
-    return false;
-  });
-
-  // Set up drag and drop
-  if (elements.dropZone && elements.fileInput && elements.btnBrowse) {
-    elements.btnBrowse.addEventListener('click', (e) => {
-      e.stopPropagation();
-      elements.fileInput.click();
-    });
-    
-    elements.dropZone.addEventListener('click', () => {
-      elements.fileInput.click();
-    });
-
-    elements.fileInput.addEventListener('change', async (e) => {
-      const file = e.target.files[0];
-      if (file) {
-        await handleLocalFile(file);
-      }
-    });
-
-    elements.dropZone.addEventListener('dragover', (e) => {
-      e.preventDefault();
-      elements.dropZone.classList.add('dragover');
-    });
-
-    elements.dropZone.addEventListener('dragleave', () => {
-      elements.dropZone.classList.remove('dragover');
-    });
-
-    elements.dropZone.addEventListener('drop', async (e) => {
-      e.preventDefault();
-      elements.dropZone.classList.remove('dragover');
-      const file = e.dataTransfer.files[0];
-      if (file?.type === 'application/pdf') {
-        await handleLocalFile(file);
-      } else {
-        elements.dropZone.querySelector('.drop-zone-text').textContent = 'That isn\'t a PDF. Drop a PDF file, or click to browse.';
-      }
-    });
-  }
-
-  const pdfUrl = new URLSearchParams(location.search).get("url");
-
-  if (!pdfUrl) {
-    showDropZone();
-    return;
-  }
-
-  try {
-    new URL(pdfUrl);
-  } catch {
-    elements.textContent.innerHTML = '<p class="placeholder-text">Invalid PDF URL.</p>';
-    elements.dropZone.classList.remove('hidden');
-    return;
-  }
-
-  // Firefox never grants extensions file:// access; Chrome does only when the user enables it
-  if (pdfUrl.startsWith('file://') && !(await chrome.extension.isAllowedFileSchemeAccess())) {
-    elements.textContent.innerHTML = `
-      <div style="padding: 20px; text-align: center;">
-        <p class="error" style="font-weight: bold; margin-bottom: 12px; color: #ef4444;">Local PDF Blocked by the Browser</p>
-        <p style="font-size: 0.95rem; color: var(--text-secondary); margin-bottom: 24px; line-height: 1.6;">
-          Drop the PDF below to read it. In Chrome you can instead enable "Allow access to file URLs" for this extension in its details page.
-        </p>
-      </div>
-    `;
-    elements.dropZone.classList.remove('hidden');
-    return;
-  }
-  await loadPdfFromSource(pdfUrl);
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg.type !== 'UPDATE_UI' || !msg.state) return;
+  playerTabId = msg.state.tabId;
+  // Another tab's reading must not replace this PDF's text
+  if (msg.state.tabId === myTabId) shared.handleUpdateUI(uiState, msg.state, elements);
 });
+
+// --- Drag and drop / browse ---
+const isPdf = (file) => file && (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)); // some drags carry no MIME type
+elements.btnBrowse.onclick = (e) => {
+  e.stopPropagation(); // the drop zone would open the picker a second time
+  elements.fileInput.click();
+};
+elements.dropZone.onclick = () => elements.fileInput.click();
+elements.fileInput.onchange = (e) => e.target.files[0] && handleLocalFile(e.target.files[0]);
+elements.dropZone.ondragover = (e) => {
+  e.preventDefault();
+  elements.dropZone.classList.add('dragover');
+};
+elements.dropZone.ondragleave = () => elements.dropZone.classList.remove('dragover');
+elements.dropZone.ondrop = (e) => {
+  e.preventDefault();
+  elements.dropZone.classList.remove('dragover');
+  const file = e.dataTransfer.files[0];
+  if (isPdf(file)) handleLocalFile(file);
+  else elements.dropZone.querySelector('.drop-zone-text').textContent = "That isn't a PDF. Drop a PDF file, or click to browse.";
+};
+
+const pdfUrl = new URLSearchParams(location.search).get('url');
+if (!pdfUrl) {
+  elements.textArea.classList.add('hidden');
+  elements.dropZone.classList.remove('hidden');
+} else if (!URL.canParse(pdfUrl)) {
+  showMessage('Invalid PDF URL.');
+} else if (pdfUrl.startsWith('file://') && !(await chrome.extension.isAllowedFileSchemeAccess())) {
+  // Firefox never grants extensions file:// access; Chrome does only when the user enables it
+  showMessage('Local PDF blocked by the browser.',
+    'Drop the PDF below to read it. In Chrome you can instead enable "Allow access to file URLs" for this extension in its details page.');
+} else {
+  loadPdfFromSource(pdfUrl);
+}
 
 async function extractPdfText(source) {
   const param = (source instanceof Uint8Array) ? { data: source } : { url: source };
@@ -252,11 +155,3 @@ async function extractPdfText(source) {
     pdf.destroy(); // only the text is kept: free the parsed document and its worker
   }
 }
-
-// --- Communication ---
-
-const updateCallbacks = shared.createHandleUpdateUICallbacks(uiState, elements);
-
-chrome.runtime.onMessage.addListener((msg) => {
-  if (msg.type === 'UPDATE_UI') shared.handleUpdateUI(uiState, msg.state, updateCallbacks);
-});
