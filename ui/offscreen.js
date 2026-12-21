@@ -13,6 +13,7 @@ const playerState = {
     isPlaying: false,
     isPaused: false,
     finished: false, // reached the end; the background continues on the next page
+    loading: false,  // more text is coming (a PDF still being extracted): the end of the text is a wait, not the end
     tabId: null,
     tabUrl: null,  // stored at INIT so savePosition() doesn't need chrome.tabs
     settings: { ...DEFAULTS }, // the background sends the saved ones with INIT
@@ -77,6 +78,7 @@ function cancelSpeech() {
 // Commands from the background. A handler returning a promise is answered when it settles.
 const handlers = {
     INIT: (msg) => load(msg),
+    APPEND: (msg) => append(msg),
     JUMP: (msg) => playerState.sentences.length && load({ index: msg.index, autoPlay: true }),
     TOGGLE_PLAY: () => (isSpeaking() ? pause() : play()),
     PAUSE: () => (isSpeaking() ? pause() : playerState.isPaused && play()),
@@ -93,7 +95,7 @@ const handlers = {
     TEST: (msg) => testVoice(msg),
     UNLOAD: async () => { // the tab being read closed or navigated away
         await stop();
-        Object.assign(playerState, { tabId: null, tabUrl: null, sentences: [], lineBreaks: [] });
+        Object.assign(playerState, { tabId: null, tabUrl: null, sentences: [], lineBreaks: [], loading: false });
         sendUpdate(null, { fullPayload: true });
     },
 };
@@ -153,17 +155,36 @@ function tokenizeSentences(text) {
 const isSpeaking = () => playerState.isPlaying && !playerState.isPaused;
 
 /** New text (with `text`), or a jump within the loaded one. */
-function load({ text, index = 0, settings, autoPlay = false, tabId = null, tabUrl = null }) {
+function load({ text, index = 0, settings, autoPlay = false, tabId = null, tabUrl = null, loading = false }) {
     cancelSpeech();
     if (text) {
-        Object.assign(playerState, { tabId, tabUrl }, tokenizeSentences(text));
+        Object.assign(playerState, { tabId, tabUrl, loading }, tokenizeSentences(text));
     }
     if (settings) Object.assign(playerState.settings, settings);
-    playerState.currentIndex = Math.max(0, Math.min(index, playerState.sentences.length - 1));
+    // Still loading: a saved position past the text so far waits there for it (see append())
+    playerState.currentIndex = Math.max(0, playerState.loading ? index : Math.min(index, playerState.sentences.length - 1));
     Object.assign(playerState, { isPlaying: autoPlay, isPaused: false, finished: false });
     // New text must reach the popup / PDF viewer even when playback starts right away
     sendUpdate(null, { fullPayload: !!text });
     if (autoPlay) speakCurrentSentence();
+}
+
+/** More of the text being read: whole paragraphs. loading: false once it's the last of it. */
+function append({ text, tabId, loading }) {
+    if (tabId !== playerState.tabId) return; // another tab took the player since
+    const start = playerState.sentences.length;
+    const waiting = isSpeaking() && playerState.currentIndex >= start; // spoke everything there was
+    const added = tokenizeSentences(text);
+    const lineBreaks = added.lineBreaks.map(b => b + start);
+    if (start && added.sentences.length) lineBreaks.unshift(start); // the text continues with a new paragraph
+    playerState.sentences.push(...added.sentences);
+    playerState.lineBreaks.push(...lineBreaks);
+    playerState.loading = loading;
+    // A resumed position the whole text doesn't reach (the PDF changed): its last sentence, as load() does
+    if (!loading && playerState.currentIndex > playerState.sentences.length) playerState.currentIndex = Math.max(0, playerState.sentences.length - 1);
+    // Only the new part goes out: the UI pages add it to what they show
+    sendUpdate(null, { appended: { sentences: added.sentences, lineBreaks } });
+    if (waiting) speakNext();
 }
 
 // Only changed keys arrive. Speech can't change mid-utterance, so the sentence restarts with them.
@@ -233,7 +254,7 @@ function speakCurrentSentence() {
     if (!playerState.isPlaying) return;
 
     if (playerState.currentIndex >= playerState.sentences.length) {
-        playerState.isPlaying = false;
+        if (!playerState.loading) playerState.isPlaying = false; // loading: append() goes on from here
         sendUpdate();
         return;
     }
@@ -277,9 +298,16 @@ function speakCurrentSentence() {
     speakUtterance(utter);
 }
 
+// No parameters: it's an utterance's onend, which passes its event
 function onSentenceEnd() {
+    if (!isSpeaking()) return;
+    playerState.currentIndex++;
+    speakNext();
+}
+
+/** Goes on at currentIndex: the next sentence, a wait for more text while loading, or the end. */
+function speakNext() {
     if (isSpeaking()) {
-        playerState.currentIndex++;
         if (playerState.currentIndex < playerState.sentences.length) {
             savePosition();
             // Firefox needs a brief gap between utterances to avoid
@@ -289,6 +317,8 @@ function onSentenceEnd() {
             } else {
                 speakCurrentSentence();
             }
+        } else if (playerState.loading) {
+            sendUpdate(); // stays playing: append() carries on when the next part arrives
         } else {
             // Finished: save index 0 so the popup doesn't resume past the end
             playerState.currentIndex = 0;
@@ -327,6 +357,7 @@ function sendUpdate(sendResponse = null, { fullPayload, ...extra } = {}) {
         finished: playerState.finished,
         currentIndex: playerState.currentIndex,
         totalSentences: playerState.sentences.length,
+        loading: playerState.loading,
         tabId: playerState.tabId,
         tabUrl: playerState.tabUrl,
         voiceStatus: playerState.voiceStatus,

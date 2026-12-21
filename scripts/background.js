@@ -69,13 +69,23 @@ async function sendPlayerCommand(msg) {
     return toPlayer(msg);
 }
 
-async function startReading({ text, index = 0, tabId = null, tabUrl = null, autoPlay = false }) {
+async function startReading({ text, index = 0, tabId = null, tabUrl = null, autoPlay = false, loading = false }) {
     const { session: prev } = await chrome.storage.session.get('session');
     if (prev?.tabId && prev.tabId !== tabId) chrome.tabs.sendMessage(prev.tabId, { type: 'TOGGLE_MINI_PLAYER', visible: false }).catch(() => {});
     // Kept so a fresh player can pick up where this one left off
-    await chrome.storage.session.set({ session: { text, tabId, tabUrl }, sessionIndex: index }).catch(() => {});
+    await chrome.storage.session.set({ session: { text, tabId, tabUrl, loading }, sessionIndex: index }).catch(() => {});
     await ensurePlayer(false); // a new player gets this text, not the saved session first
-    return toPlayer({ type: 'INIT', text, index, tabId, tabUrl, autoPlay, settings: await playerSettings() });
+    return toPlayer({ type: 'INIT', text, index, tabId, tabUrl, autoPlay, loading, settings: await playerSettings() });
+}
+
+/** More of the text being read (a PDF still being extracted), also kept in the session for a fresh player. */
+async function appendText({ text, tabId, loading }) {
+    const { session } = await chrome.storage.session.get('session');
+    if (session?.tabId !== tabId) return; // another tab is being read now
+    await chrome.storage.session.set({ session: { ...session, text: text ? `${session.text}\n${text}` : session.text, loading } }).catch(() => {});
+    // Without a player (Chrome closed it), a new one loads the session, this text included
+    if (await hasPlayer()) return toPlayer({ type: 'APPEND', text, tabId, loading });
+    return ensurePlayer();
 }
 
 async function stopIfReading(tabId) {
@@ -239,6 +249,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             break;
         case 'INIT':
             reply = startReading(msg);
+            break;
+        case 'APPEND':
+            reply = appendText(msg);
             break;
         default:
             if (!PLAYER_COMMANDS.has(msg.type)) return;

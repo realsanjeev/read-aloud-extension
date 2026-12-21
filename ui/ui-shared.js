@@ -268,7 +268,7 @@ export function setupVoiceSelection(uiState, elements, onVoicesChanged = null) {
 }
 
 export function handleUpdateUI(uiState, state, elements) {
-  const { sentences, settings, ...rest } = state;
+  const { sentences, settings, appended, ...rest } = state;
   const needsRerender = sentences?.length > 0 &&
     (uiState.sentences.length !== sentences.length || uiState.sentences[0] !== sentences[0]);
   if (sentences?.length) uiState.sentences = sentences;
@@ -276,6 +276,7 @@ export function handleUpdateUI(uiState, state, elements) {
   if (settings) Object.assign(uiState.settings, settings);
 
   if (needsRerender) renderSentences(uiState, elements.textArea);
+  if (appended) appendSentences(uiState, elements, appended);
   if (state.wordBoundary) highlightWord(uiState, elements.textArea, state.wordBoundary);
   else highlightCurrentSentence(uiState, elements.textArea);
 
@@ -293,13 +294,36 @@ let highlightedWord = null;
 
 function renderSentences(uiState, container) {
   highlighted = highlightedWord = null;
-  const breaks = new Set(uiState.lineBreaks);
   container.onclick = (e) => {
     const sentenceEl = e.target.closest('[data-index]');
     if (sentenceEl) sendCommand('JUMP', { index: Number(sentenceEl.dataset.index) });
   };
+  container.replaceChildren(sentenceSpans(uiState.sentences, 0, uiState.lineBreaks));
+}
+
+/** More text arrived (a PDF still being extracted): add it after what is shown. */
+function appendSentences(uiState, elements, { sentences, lineBreaks }) {
+  const start = uiState.sentences.length;
+  // Shown text out of step (this page opened mid-update): fetch the whole of it instead
+  if (start + sentences.length !== uiState.totalSentences) {
+    return sendCommand('GET_STATE').then(r => r?.state && handleUpdateUI(uiState, r.state, elements));
+  }
+  uiState.sentences = uiState.sentences.concat(sentences);
+  uiState.lineBreaks = (uiState.lineBreaks || []).concat(lineBreaks);
+  // A block of its own: the browser lays out only it, not the whole text again. Inline, every
+  // batch of a long PDF relaid the book on the main thread the player shares, stalling speech.
+  const block = document.createElement('div');
+  block.append(sentenceSpans(sentences, start, lineBreaks));
+  if (block.firstChild?.nodeName === 'BR') block.firstChild.remove(); // the block starts a line: one <br> left is the blank line
+  elements.textArea.append(block);
+}
+
+/** One span per sentence, numbered from `start`; a blank line before each paragraph in `lineBreaks`. */
+function sentenceSpans(sentences, start, lineBreaks) {
+  const breaks = new Set(lineBreaks);
   const frag = document.createDocumentFragment(); // one DOM insertion for the whole text
-  uiState.sentences.forEach((sentence, index) => {
+  sentences.forEach((sentence, i) => {
+    const index = start + i;
     if (breaks.has(index)) frag.append(document.createElement('br'), document.createElement('br'));
     const span = document.createElement('span');
     span.textContent = sentence + " "; // word mode splits a sentence into words when it's spoken
@@ -307,7 +331,7 @@ function renderSentences(uiState, container) {
     span.dataset.index = index;
     frag.append(span);
   });
-  container.replaceChildren(frag);
+  return frag;
 }
 
 function updateProgress(uiState, { progressBar, progressText }) {
@@ -315,7 +339,9 @@ function updateProgress(uiState, { progressBar, progressText }) {
   if (!total) return;
   const current = Math.min(uiState.currentIndex + 1, total);
   progressBar.style.width = `${(current / total) * 100}%`;
-  progressText.textContent = `${current} / ${total}`;
+  // loading: the total still grows (a PDF still being extracted)
+  progressText.textContent = `${current} / ${total}${uiState.loading ? '+' : ''}`;
+  progressText.title = uiState.loading ? 'More text is still loading' : '';
 }
 
 /** Re-draw the text, e.g. after the highlight mode changed. */

@@ -1,6 +1,6 @@
 // Run: node tests/pdf-text.test.mjs — checks PDF text reconstruction in ui/pdf-text.js.
 import assert from 'node:assert/strict';
-import { pdfPagesToText } from '../ui/pdf-text.js';
+import { pdfPagesToText, createPdfTextStream } from '../ui/pdf-text.js';
 
 // One pdf.js text item: a line of text at (x, y), 10pt unless given
 const at = (str, x, y, size = 10, rotated = false) => ({
@@ -42,4 +42,13 @@ assert.deepEqual(text.split('\n'), [
   'Last page text.',
   'Slanted words here.',
 ]);
+
+// Page by page, as the PDF viewer reads a document: the same text. The running header is
+// dropped from page 1 too (the 2-page lookahead sees it repeat), and the paragraph that
+// continues on page 2 isn't handed out before page 2 is known.
+const stream = createPdfTextStream();
+const parts = [page1, page2, page3].map(items => stream.push([{ height: 792, items }]));
+assert.deepEqual(parts, ['', '', '1. Introduction']);
+assert.equal([...parts, stream.end()].filter(Boolean).join('\n'), text);
+
 console.log('pdf-text ok');
