@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Read Aloud Extension",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "minimum_chrome_version": "140",
   "description": "A Text-to-Speech extension that reads web pages aloud.",
   "author": "realsanjeev",
