@@ -34,7 +34,7 @@ A premium Text-to-Speech (TTS) Chrome Extension that automatically detects and r
 
 Some browsers have no voices of their own (for example Brave and Chromium on Linux), and others only have robotic ones. Open **Settings → ✨ Natural voices**, pick a voice and click **Download**. If the browser has no voices at all, the popup offers a one-click download instead.
 
-- Voices are [Piper](https://github.com/rhasspy/piper) models for about 60 languages, 60–80 MB each, downloaded once from Hugging Face.
+- Voices are [Piper](https://github.com/rhasspy/piper) models for about 60 languages, 60–80 MB each, downloaded once from Hugging Face. The pronunciation dictionary for the voice's language (English is built in; most others are under 0.3 MB) comes from this repository's `espeak-dicts/` folder at the tag in `tools/split-espeak-data.mjs`, checked against hashes in the extension.
 - After that, speech is generated offline on your device, faster than real time. Your text never leaves it.
 - Speed works; pitch and word-by-word highlighting don't (sentences are highlighted).
 

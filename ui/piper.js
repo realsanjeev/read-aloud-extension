@@ -74,7 +74,6 @@ const CATALOG = [
     ['tr_TR-dfki-medium', 63],
     ['uk_UA-lada-medium', 63],
     ['ur_PK-aegis_female-medium', 64],
-    ['uz_UZ-cv30fd02-medium', 63],
     ['vi_VN-vais1000-medium', 63],
     ['zh_CN-chaowen-medium', 63],
 ];
